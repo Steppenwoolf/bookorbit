@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { basename, join } from 'path';
 
 import type { BookRequestDownloadRow, BookRequestRow } from '../../../db/schema';
+import { PathService } from '../../path/path.service';
 import { PathMappingService } from '../download-clients/path-mapping.service';
 import { RequestImportService } from './request-import.service';
 
@@ -21,7 +22,7 @@ function download(contentPath: string, overrides: Partial<BookRequestDownloadRow
   return { id: 11, requestId: 7, downloadClientId: 1, contentPath, ...overrides } as BookRequestDownloadRow;
 }
 
-async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: boolean } = {}) {
+async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: boolean; readOnlySource?: boolean } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'bookorbit-import-')));
   const bookDockPath = join(root, 'dock');
   const appDataPath = join(root, 'app-data');
@@ -65,16 +66,28 @@ async function makeHarness(options: { useHardlinks?: boolean; stagesLocally?: bo
   const audit = { record: vi.fn().mockResolvedValue(undefined) };
   const removal = {
     cleanupStagedDirectDownload: vi.fn().mockResolvedValue(undefined),
+    cleanupStagedUpload: vi.fn().mockResolvedValue(undefined),
     cleanupStagedClientDownload: vi.fn().mockResolvedValue(undefined),
+    removeCompletedDownload: vi.fn().mockResolvedValue(undefined),
   };
   // The real containment check over a stubbed mapping, so these tests exercise the boundary the
   // importer actually applies rather than a mock that always agrees with it.
-  const pathMappings = new PathMappingService({
-    findPathMappings: vi.fn().mockResolvedValue([{ remotePath: downloadsPath, localPath: downloadsPath }]),
-  } as never);
+  const paths = new PathService(
+    {} as never,
+    {
+      findWriteRoots: vi.fn().mockResolvedValue(options.readOnlySource ? [{ libraryId: 9, path: downloadsPath, readOnly: true }] : []),
+    } as never,
+  );
+  const pathMappings = new PathMappingService(
+    {
+      findPathMappings: vi.fn().mockResolvedValue([{ remotePath: downloadsPath, localPath: downloadsPath }]),
+    } as never,
+    paths,
+  );
   vi.spyOn(pathMappings, 'assertWithinRoot');
 
   const service = new RequestImportService(
+    paths,
     { getOrThrow: (key: string) => (key === 'storage.appDataPath' ? appDataPath : bookDockPath) } as never,
     downloads as never,
     requests as never,
@@ -161,6 +174,18 @@ async function makeFile(dir: string, name: string, contents = 'book'): Promise<s
 }
 
 describe('RequestImportService.importDownload', () => {
+  it('refuses an existing request after its destination becomes read-only', async () => {
+    const harness = await makeHarness();
+    harness.requests.findById.mockResolvedValue({ request: request(), targetLibraryReadOnly: true });
+    const source = await makeFile(harness.downloadsPath, 'source.epub');
+
+    await expect(harness.service.importDownload(download(source))).resolves.toBe(false);
+    expect(harness.fulfillment.failDownload).toHaveBeenCalledWith(expect.anything(), 'This library is read-only.');
+    expect(harness.dockRepo.createUnit).not.toHaveBeenCalled();
+    expect(await readdir(harness.bookDockPath)).toEqual([]);
+    expect(await readFile(source, 'utf8')).toBe('book');
+  });
+
   it('creates the dock row before linking, carrying the request destination and uploader', async () => {
     const harness = await makeHarness();
     const source = await makeFile(join(harness.bookDockPath, '..', 'downloads'), 'dune.epub');
@@ -196,6 +221,16 @@ describe('RequestImportService.importDownload', () => {
     expect(destStat.nlink).toBe(2);
   });
 
+  it('copies a protected source without adding a hardlink to its inode', async () => {
+    const harness = await makeHarness({ readOnlySource: true, useHardlinks: true });
+    const source = await makeFile(harness.downloadsPath, 'dune.epub');
+    await expect(harness.service.importDownload(download(source))).resolves.toBe(true);
+    const dest = join(harness.bookDockPath, 'request-7-dune.epub');
+    expect((await stat(source)).nlink).toBe(1);
+    expect((await stat(dest)).ino).not.toBe((await stat(source)).ino);
+    expect(await readFile(dest, 'utf8')).toBe('book');
+  });
+
   it('copies instead when the client has hardlinks turned off', async () => {
     const harness = await makeHarness({ useHardlinks: false });
     const source = await makeFile(join(harness.bookDockPath, '..', 'downloads'), 'dune.epub');
@@ -216,6 +251,17 @@ describe('RequestImportService.importDownload', () => {
     await harness.service.importDownload(direct);
 
     expect(harness.removal.cleanupStagedDirectDownload).toHaveBeenCalledWith(direct);
+    expect(await readFile(join(harness.bookDockPath, 'request-7-dune.epub'), 'utf8')).toBe('book');
+  });
+
+  it('offers a finished Usenet job to be removed from its client once the Book Dock holds the import', async () => {
+    const harness = await makeHarness();
+    const source = await makeFile(join(harness.bookDockPath, '..', 'downloads', 'Dune'), 'dune.epub');
+    const usenet = download(source, { source: 'nzb_file' });
+
+    await harness.service.importDownload(usenet);
+
+    expect(harness.removal.removeCompletedDownload).toHaveBeenCalledWith(usenet);
     expect(await readFile(join(harness.bookDockPath, 'request-7-dune.epub'), 'utf8')).toBe('book');
   });
 
@@ -339,6 +385,7 @@ describe('RequestImportService.importDownload', () => {
         totalBytes: 4,
       },
       [3],
+      true,
     );
     expect(order.slice(0, 4)).toEqual(['request', 'download', 'progress', 'changed']);
   });
@@ -464,6 +511,8 @@ describe('RequestImportService.importDownload', () => {
 
     expect(harness.fulfillment.failDownload).not.toHaveBeenCalled();
     expect(harness.dockRepo.createUnit).not.toHaveBeenCalled();
+    // The books are still needed in the client's folder until somebody picks one.
+    expect(harness.removal.removeCompletedDownload).not.toHaveBeenCalled();
     expect(harness.fulfillment.holdForReview).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: 7 }),
@@ -789,6 +838,26 @@ describe('RequestImportService.importDownload', () => {
     const harness = await makeHarness();
     await expect(harness.service.importDownload(download('', { contentPath: null }))).resolves.toBe(false);
     expect(harness.fulfillment.failDownload).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('did not report'));
+  });
+
+  it('records an unreadable download with a code and the path it tried, keeping the same reason', async () => {
+    const harness = await makeHarness();
+    const missing = join(harness.downloadsPath, 'Frank Herbert - Dune ');
+
+    await expect(harness.service.importDownload(download(missing))).resolves.toBe(false);
+
+    expect(harness.fulfillment.failDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 11 }),
+      `The downloaded content is not readable at ${missing}`,
+      { code: 'DOWNLOAD_UNREADABLE', meta: { path: missing } },
+    );
+  });
+
+  it('leaves a failure it has no code for unclassified', async () => {
+    const harness = await makeHarness();
+    await harness.service.importDownload(download('', { contentPath: null }));
+    expect(harness.fulfillment.failDownload).toHaveBeenCalledTimes(1);
+    expect(harness.fulfillment.failDownload.mock.calls[0]).toHaveLength(2);
   });
 });
 

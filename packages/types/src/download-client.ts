@@ -68,6 +68,20 @@ export const DOWNLOAD_CLIENT_ALWAYS_DELETES_REMOTE: Record<DownloadClientType, b
   torbox: true,
 };
 
+/**
+ * Whether a client may drop a download and its files once it is imported. A Usenet job has
+ * nothing left to do after that; a torrent is still seeding, and removing it is the operator's call.
+ */
+export const DOWNLOAD_CLIENT_REMOVES_COMPLETED: Record<DownloadClientType, boolean> = {
+  qbittorrent: false,
+  transmission: false,
+  deluge: false,
+  rtorrent: false,
+  nzbget: true,
+  sabnzbd: true,
+  torbox: false,
+};
+
 export interface DownloadClientPathMapping {
   id: number;
   /** The prefix the download client reports, in its own filesystem namespace. */
@@ -92,6 +106,7 @@ export const DOWNLOAD_CLIENT_ERROR_CODES = [
   "DOWNLOAD_CLIENT_PATH_NOT_ABSOLUTE",
   "DOWNLOAD_CLIENT_MAPPING_REQUIRED",
   "DOWNLOAD_CLIENT_CREDENTIAL_REQUIRED",
+  "DOWNLOAD_CLIENT_REMOVE_COMPLETED_UNSUPPORTED",
   /** The test ran and the client refused or could not be reached. Carries the adapter's reason. */
   "DOWNLOAD_CLIENT_TEST_FAILED",
   "DOWNLOAD_CLIENT_RECONCILIATION_UNSUPPORTED",
@@ -113,7 +128,13 @@ export interface DownloadClientItem {
   /** The password itself never leaves the server; this only says whether one is stored. */
   hasPassword: boolean;
   category: string;
+  /** Audiobook grabs go here instead of `category`. Null keeps them under `category`. */
+  audiobookCategory: string | null;
+  /** Releases in a comic archive format (CBZ, CBR, CB7) go here instead of `category`. Null keeps them under `category`. */
+  comicCategory: string | null;
   useHardlinks: boolean;
+  /** Only ever true for a client `DOWNLOAD_CLIENT_REMOVES_COMPLETED` allows. */
+  removeCompletedDownloads: boolean;
   /** Download clients usually sit on the LAN, so reaching a private address is opt-in per row. */
   allowPrivateAddress: boolean;
   lastTestedAt: string | null;
@@ -164,7 +185,9 @@ export interface DownloadClientReconciliationItem {
 export interface DownloadClientReconciliationResult {
   clientId: number;
   supported: boolean;
+  /** The client's default category. `ownershipMarkers` holds every category the inventory covers. */
   ownershipMarker: string;
+  ownershipMarkers: string[];
   truncated: boolean;
   items: DownloadClientReconciliationItem[];
   missingAttempts: DownloadClientReconciliationAttempt[];
@@ -188,7 +211,13 @@ export interface CreateDownloadClientPayload {
   enabled?: boolean;
   priority?: number;
   category?: string;
+  /** Null or blank clears the override, filing audiobooks under `category` as before. */
+  audiobookCategory?: string | null;
+  /** Null or blank clears the override, filing comic archives under `category` as before. */
+  comicCategory?: string | null;
   useHardlinks?: boolean;
+  /** Defaults to false, which keeps every download in the client as before. */
+  removeCompletedDownloads?: boolean;
   allowPrivateAddress?: boolean;
   pathMappings?: DownloadClientPathMappingInput[];
 }
@@ -269,7 +298,11 @@ export const UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES: readonly BookRequestDownl
   "needs_review",
 ];
 
-export const BOOK_REQUEST_DOWNLOAD_SOURCES = ["magnet", "torrent_file", "direct_url", "nzb_file"] as const;
+/**
+ * `upload` is a person sending the book's files from their own device. It is an attempt with no
+ * client and nothing to poll; released clients read a source they do not know as "other".
+ */
+export const BOOK_REQUEST_DOWNLOAD_SOURCES = ["magnet", "torrent_file", "direct_url", "nzb_file", "upload"] as const;
 export type BookRequestDownloadSource = (typeof BOOK_REQUEST_DOWNLOAD_SOURCES)[number];
 
 /** Which kind of client can carry out a grab of each source. */
@@ -278,6 +311,7 @@ export const DELIVERY_BY_DOWNLOAD_SOURCE: Record<BookRequestDownloadSource, Down
   torrent_file: "torrent",
   direct_url: "file",
   nzb_file: "usenet",
+  upload: "file",
 };
 
 export interface BookRequestDownloadItem {
@@ -316,6 +350,14 @@ export interface BookRequestDownloadItem {
    * Null everywhere else, including once one of them has been chosen.
    */
   releaseUnits: ReleaseUnitChoice[] | null;
+  /**
+   * Set only on an `upload` attempt: who sent the files, and how many of them the attempt expects
+   * and already holds. Absent on servers older than `book-request-upload`.
+   */
+  uploadedByUserId?: number | null;
+  uploadedByName?: string | null;
+  uploadFileCount?: number | null;
+  uploadFilesReceived?: number | null;
 }
 
 export interface SelectReleaseUnitPayload {

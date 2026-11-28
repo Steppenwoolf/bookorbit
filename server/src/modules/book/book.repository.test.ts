@@ -187,6 +187,37 @@ describe('BookRepository', () => {
     expect(invalidationQuery.params).not.toContain('/books/Sibling');
   });
 
+  it('deletes only books still missing under the row lock and returns their ids', async () => {
+    const bookSelect = makeSelectChain('for', [{ id: 11, libraryFolderId: 7, folderPath: '/books/Salt Road' }]);
+    const folderSelect = makeSelectChain('for', [{ id: 7 }]);
+    const tx = {
+      execute: vi.fn().mockResolvedValue(undefined),
+      select: vi.fn().mockReturnValueOnce(bookSelect).mockReturnValueOnce(folderSelect),
+      update: vi.fn().mockReturnValue({ set: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) }) }),
+      delete: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) }),
+    };
+    const db = { transaction: vi.fn((callback: (executor: typeof tx) => Promise<number[]>) => callback(tx)) };
+    const repo = new BookRepository(db as never);
+
+    await expect(repo.deleteByIdsAndInvalidateScanState([12, 11], { onlyMissing: true })).resolves.toEqual([11]);
+
+    const lockQuery = new PgDialect().sqlToQuery(bookSelect.where.mock.calls[0]![0]);
+    expect(lockQuery.sql).toContain('"books"."status" = $');
+    expect(lockQuery.params).toEqual([11, 12, 'missing']);
+    expect(new PgDialect().sqlToQuery(tx.execute.mock.calls[2]![0]).params).toContain(11);
+  });
+
+  it('returns no ids and writes nothing when no book is still missing', async () => {
+    const bookSelect = makeSelectChain('for', []);
+    const tx = { execute: vi.fn(), select: vi.fn().mockReturnValueOnce(bookSelect), update: vi.fn(), delete: vi.fn() };
+    const db = { transaction: vi.fn((callback: (executor: typeof tx) => Promise<number[]>) => callback(tx)) };
+    const repo = new BookRepository(db as never);
+
+    await expect(repo.deleteByIdsAndInvalidateScanState([11], { onlyMissing: true })).resolves.toEqual([]);
+    expect(tx.update).not.toHaveBeenCalled();
+    expect(tx.execute).not.toHaveBeenCalled();
+  });
+
   it('does not reach the book delete when scan-state invalidation fails', async () => {
     const bookSelect = makeSelectChain('for', [{ id: 10, libraryFolderId: 7, folderPath: '/books/Book' }]);
     const folderSelect = makeSelectChain('for', [{ id: 7 }]);
@@ -1273,11 +1304,12 @@ describe('BookRepository', () => {
     expect(normalized).toContain('INNER JOIN "book_files" AS facet_file ON facet_file.book_id = "books"."id"');
     expect(normalized).toContain('CROSS JOIN LATERAL');
     expect(normalized).toContain("facet_file.format = 'epub' AND facet_file.media_overlay_available = true");
+    expect(normalized).toContain("facet_file.format = 'epub' AND facet_file.media_overlay_available = false");
     expect(normalized).toContain('"book_metadata"."title" is not null');
     expect(normalized).toContain('"books"."status" <>');
-    expect(normalized).toContain('facet_key.format IN ($3, $4)');
+    expect(normalized).toContain('facet_key.format IN ($4, $5)');
     expect(normalized).toContain('GROUP BY facet_key.format');
-    expect(query.params).toEqual(['epub:readalong', 'processing', 'epub', 'pdf']);
+    expect(query.params).toEqual(['epub:readalong', 'epub:plain', 'processing', 'epub', 'pdf']);
     expect(result).toEqual([
       { format: 'epub', count: 7 },
       { format: 'pdf', count: 3 },
@@ -1852,7 +1884,7 @@ describe('BookRepository', () => {
       expect(query).not.toContain('ROW_NUMBER()');
     });
 
-    it('pre-aggregates per-user last-read values before collapsing series', async () => {
+    it('reads each book last read from one grouped row set before collapsing series', async () => {
       const execute = vi.fn().mockResolvedValue({ rows: [] });
       const repo = new BookRepository({ execute } as never);
 
@@ -1867,10 +1899,14 @@ describe('BookRepository', () => {
       });
 
       const query = dialect.sqlToQuery(execute.mock.calls[0]![0]).sql;
-      expect(query).toContain('rail_last_read AS MATERIALIZED');
-      expect(query).toContain('max(rail_rp.last_read_at)');
-      expect(query).not.toContain('rail_rp.updated_at');
-      expect(query).toContain('GROUP BY rail_bf.book_id');
+      expect(query).toContain('max(rs.started_at)');
+      expect(query).toContain('max(rp.last_read_at)');
+      expect(query).not.toContain('rp.updated_at');
+      expect(query).toContain('SELECT ap.book_id, least(ap.captured_at, ap.updated_at) FROM audiobook_progress ap');
+      expect(query).toContain('GROUP BY reads.book_id');
+      expect(query).toContain('book_last_read.last_read_at AS rail_temporal_value');
+      expect(query).toContain('timezone($');
+      expect(query).not.toContain('ORDER BY rs.started_at DESC LIMIT 1');
       expect(query).toContain('base_rows AS MATERIALIZED');
       expect(query).toContain('representatives AS');
       expect(query).not.toContain('SELECT max(rp.updated_at)');

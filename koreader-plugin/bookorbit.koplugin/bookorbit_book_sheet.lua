@@ -11,7 +11,7 @@ when online, so opening it never waits on Wi-Fi.
 local ImageWidget = require("ui/widget/imagewidget")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
-local _ = require("gettext")
+local _ = require("bookorbit_gettext")
 local T = require("ffi/util").template
 
 local BoardMetrics = require("bookorbit_board_metrics")
@@ -130,7 +130,8 @@ local function positions(page, w, remote, bold_remote)
     local there
     if remote and remote.percentage then
         local parts = { pct(remote.percentage) }
-        if remote.device and remote.device ~= "" then table.insert(parts, DeviceNames.label(remote.device)) end
+        local device = DeviceNames.label(remote.device, remote.device_name)
+        if device then table.insert(parts, device) end
         local when = MenuUI.ago(remote.timestamp)
         if when then table.insert(parts, when) end
         there = table.concat(parts, ", ")
@@ -354,7 +355,7 @@ local function onAction(page, action)
         page:close()
         plugin:noteProgressCompared(page.book_data.digest)
         plugin:syncToProgress(remote.progress, remote.percentage)
-        plugin:recordSyncSuccess("progress_pull", _("Progress pulled"))
+        plugin:recordSyncSuccess("progress_pull", require("bookorbit_activity").detail("progress_pulled"))
     elseif kind == "stay" then
         page:close()
         plugin:noteProgressCompared(page.book_data.digest)

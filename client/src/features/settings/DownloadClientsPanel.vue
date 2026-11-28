@@ -3,7 +3,12 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Download, Link2, Loader2, Pencil, Plug, Plus, RefreshCw, Trash2, TriangleAlert } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import { DOWNLOAD_CLIENT_CREDENTIAL_KIND, DOWNLOAD_CLIENT_STAGES_LOCALLY, DOWNLOAD_CLIENT_TYPES } from '@bookorbit/types'
+import {
+  DOWNLOAD_CLIENT_CREDENTIAL_KIND,
+  DOWNLOAD_CLIENT_REMOVES_COMPLETED,
+  DOWNLOAD_CLIENT_STAGES_LOCALLY,
+  DOWNLOAD_CLIENT_TYPES,
+} from '@bookorbit/types'
 import type {
   CreateDownloadClientPayload,
   DownloadClientItem,
@@ -48,7 +53,12 @@ interface ClientDraft {
   enabled: boolean
   priority: number
   category: string
+  /** Blank means audiobooks are filed under `category`. */
+  audiobookCategory: string
+  /** Blank means comic archives are filed under `category`. */
+  comicCategory: string
   useHardlinks: boolean
+  removeCompletedDownloads: boolean
   allowPrivateAddress: boolean
   pathMappings: MappingDraft[]
 }
@@ -104,6 +114,7 @@ const SAVE_ERROR_KEYS: Record<string, string> = {
   DOWNLOAD_CLIENT_PATH_NOT_ABSOLUTE: 'settings.system.requests.errors.pathNotAbsolute',
   DOWNLOAD_CLIENT_MAPPING_REQUIRED: 'settings.system.requests.errors.mappingRequired',
   DOWNLOAD_CLIENT_CREDENTIAL_REQUIRED: 'settings.system.requests.errors.apiKeyRequired',
+  DOWNLOAD_CLIENT_REMOVE_COMPLETED_UNSUPPORTED: 'settings.system.requests.errors.removeCompletedUnsupported',
   DOWNLOAD_CLIENT_RECONCILIATION_UNSUPPORTED: 'settings.system.requests.reconciliation.unsupported',
   DOWNLOAD_CLIENT_RECONCILIATION_NOT_ORPHAN: 'settings.system.requests.reconciliation.notOrphan',
   DOWNLOAD_CLIENT_RECONCILIATION_NOT_ADOPTABLE: 'settings.system.requests.reconciliation.notAdoptable',
@@ -143,7 +154,10 @@ function emptyDraft(adapterType: DownloadClientType): ClientDraft {
     enabled: true,
     priority: 1,
     category: 'bookorbit',
+    audiobookCategory: '',
+    comicCategory: '',
     useHardlinks: true,
+    removeCompletedDownloads: false,
     allowPrivateAddress: true,
     // One row to fill in rather than none: a mapping is required, and starting with an empty
     // section reads as optional right up until the save is refused.
@@ -178,7 +192,10 @@ function startEdit(client: DownloadClientItem) {
     enabled: client.enabled,
     priority: client.priority,
     category: client.category,
+    audiobookCategory: client.audiobookCategory ?? '',
+    comicCategory: client.comicCategory ?? '',
     useHardlinks: client.useHardlinks,
+    removeCompletedDownloads: client.removeCompletedDownloads,
     allowPrivateAddress: client.allowPrivateAddress,
     pathMappings: client.pathMappings.map((mapping) => ({ remotePath: mapping.remotePath, localPath: mapping.localPath })),
   })
@@ -230,6 +247,9 @@ const baseUrlPlaceholder = computed(() => (isRtorrent.value ? 'http://localhost:
 const baseUrlBrief = computed(() => (isRtorrent.value ? t('settings.system.requests.fields.baseUrlRtorrentBrief') : undefined))
 
 const stagesLocally = computed(() => (draft.value ? DOWNLOAD_CLIENT_STAGES_LOCALLY[draft.value.adapterType] : false))
+const removesCompleted = computed(() => (draft.value ? DOWNLOAD_CLIENT_REMOVES_COMPLETED[draft.value.adapterType] : false))
+/** What a blank override falls back to, shown in its box so the operator sees where those downloads go. */
+const defaultCategory = computed(() => draft.value?.category.trim() || 'bookorbit')
 
 const validating = ref(false)
 const keyCheck = ref<'idle' | 'ok' | 'invalid'>('idle')
@@ -382,7 +402,10 @@ function toPayload(current: ClientDraft): CreateDownloadClientPayload | UpdateDo
     enabled: current.enabled,
     priority: current.priority,
     category: current.category.trim(),
+    audiobookCategory: current.audiobookCategory.trim() || null,
+    comicCategory: current.comicCategory.trim() || null,
     useHardlinks: current.useHardlinks,
+    removeCompletedDownloads: DOWNLOAD_CLIENT_REMOVES_COMPLETED[current.adapterType] && current.removeCompletedDownloads,
     allowPrivateAddress: current.allowPrivateAddress,
     pathMappings: filledMappings(current),
   }
@@ -591,6 +614,14 @@ async function confirmOrphanRemoval() {
                     <span>{{ client.adapterType }}</span>
                     <span class="size-[3px] rounded-full bg-border" aria-hidden="true"></span>
                     <span>{{ t('settings.system.requests.categoryLabel', { category: client.category }) }}</span>
+                    <template v-if="client.audiobookCategory">
+                      <span class="size-[3px] rounded-full bg-border" aria-hidden="true"></span>
+                      <span>{{ t('settings.system.requests.audiobookCategoryLabel', { category: client.audiobookCategory }) }}</span>
+                    </template>
+                    <template v-if="client.comicCategory">
+                      <span class="size-[3px] rounded-full bg-border" aria-hidden="true"></span>
+                      <span>{{ t('settings.system.requests.comicCategoryLabel', { category: client.comicCategory }) }}</span>
+                    </template>
                     <span class="size-[3px] rounded-full bg-border" aria-hidden="true"></span>
                     <span>{{ t('settings.system.requests.priorityLabel', { priority: client.priority }) }}</span>
                   </div>
@@ -910,6 +941,45 @@ async function confirmOrphanRemoval() {
             </SettingsField>
           </div>
 
+          <!-- A client that stages its own files ignores categories, so there is nothing to override. -->
+          <div v-if="!stagesLocally" class="space-y-2">
+            <div class="grid gap-4 sm:grid-cols-2">
+              <SettingsField
+                :label="t('settings.system.requests.fields.audiobookCategory')"
+                input-id="download-client-audiobook-category"
+                :brief="t('settings.system.requests.fields.audiobookCategoryHint')"
+              >
+                <template #default="{ describedBy }">
+                  <input
+                    id="download-client-audiobook-category"
+                    v-model="draft.audiobookCategory"
+                    type="text"
+                    class="settings-control"
+                    :placeholder="defaultCategory"
+                    :aria-describedby="describedBy"
+                  />
+                </template>
+              </SettingsField>
+              <SettingsField
+                :label="t('settings.system.requests.fields.comicCategory')"
+                input-id="download-client-comic-category"
+                :brief="t('settings.system.requests.fields.comicCategoryHint')"
+              >
+                <template #default="{ describedBy }">
+                  <input
+                    id="download-client-comic-category"
+                    v-model="draft.comicCategory"
+                    type="text"
+                    class="settings-control"
+                    :placeholder="defaultCategory"
+                    :aria-describedby="describedBy"
+                  />
+                </template>
+              </SettingsField>
+            </div>
+            <p class="text-xs text-muted-foreground">{{ t('settings.system.requests.fields.categoryOverridesNote') }}</p>
+          </div>
+
           <div class="grid gap-4 sm:grid-cols-2">
             <SettingsToggleField v-model="draft.enabled" :label="t('settings.system.requests.fields.enabled')" input-id="download-client-enabled" />
             <SettingsToggleField
@@ -917,6 +987,13 @@ async function confirmOrphanRemoval() {
               :label="t('settings.system.requests.fields.useHardlinks')"
               input-id="download-client-hardlinks"
               :brief="t('settings.system.requests.fields.useHardlinksBrief')"
+            />
+            <SettingsToggleField
+              v-if="removesCompleted"
+              v-model="draft.removeCompletedDownloads"
+              :label="t('settings.system.requests.fields.removeCompletedDownloads')"
+              input-id="download-client-remove-completed"
+              :brief="t('settings.system.requests.fields.removeCompletedDownloadsBrief')"
             />
             <SettingsToggleField
               v-model="draft.allowPrivateAddress"

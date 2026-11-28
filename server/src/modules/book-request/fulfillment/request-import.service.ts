@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
+import { PathService } from '../../path/path.service';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditAction, AuditResource, UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES, WORKER_WRITABLE_BOOK_REQUEST_STATUSES } from '@bookorbit/types';
 import type { ReleaseUnitChoice } from '@bookorbit/types';
@@ -24,6 +25,7 @@ import {
 } from '../../../common/archive/release-archive';
 import {
   interpretRelease,
+  isContinuationVolume,
   selectReleaseUnit,
   unitRelativePath,
   type ReleaseFileInput,
@@ -31,15 +33,17 @@ import {
   type ReleaseUnit,
 } from '../../scanner/lib/release-plan';
 import { UploadValidatorService } from '../../upload/upload-validator.service';
-import { BookRequestRepository } from '../book-request.repository';
+import { BookRequestRepository, type BookRequestJoinedRow } from '../book-request.repository';
 import { BookRequestGateway } from '../book-request.gateway';
 import { DownloadClientConfigService } from '../download-clients/download-client-config.service';
 import { PathMappingService, type ResolvedDownloadPath } from '../download-clients/path-mapping.service';
 import { stagedDownloadRoot } from '../download-clients/download-client-adapter';
 import { directDownloadRoot } from './direct-download.service';
+import { libraryFilePolicy } from '../../../common/services/library-file-policy';
+import { requestUploadRoot } from './request-upload-storage.service';
 import { BookRequestDownloadRepository } from './book-request-download.repository';
 import { DownloadRemovalService } from './download-removal.service';
-import { RequestFulfillmentService } from './request-fulfillment.service';
+import { RequestFulfillmentService, type ClassifiedRequestFailure } from './request-fulfillment.service';
 
 /** A release folder is books plus artwork, not a filesystem. Depth and count stay bounded. */
 const MAX_SCAN_DEPTH = 4;
@@ -74,6 +78,16 @@ interface UnitPlacement {
   files: PlacedFile[];
 }
 
+/** An import failure the request records with a stable code beside its English message. */
+class ClassifiedImportError extends Error {
+  constructor(
+    message: string,
+    readonly failure: ClassifiedRequestFailure,
+  ) {
+    super(message);
+  }
+}
+
 @Injectable()
 export class RequestImportService implements OnApplicationBootstrap {
   private readonly logger = new Logger(RequestImportService.name);
@@ -82,6 +96,7 @@ export class RequestImportService implements OnApplicationBootstrap {
   private readonly stagingPath: string;
 
   constructor(
+    private readonly paths: PathService,
     private readonly config: ConfigService,
     private readonly downloads: BookRequestDownloadRepository,
     private readonly requests: BookRequestRepository,
@@ -120,11 +135,10 @@ export class RequestImportService implements OnApplicationBootstrap {
     }
 
     try {
-      await this.runImport(download, joined.request);
+      await this.runImport(download, joined);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      await this.fulfillment.failDownload(download, message);
+      await this.failImport(download, error);
       return false;
     }
   }
@@ -154,15 +168,23 @@ export class RequestImportService implements OnApplicationBootstrap {
     if (!download) throw new BadRequestException('This download is not waiting for a book to be chosen');
 
     try {
-      await this.runImport(download, joined.request, choice.primaryPath);
+      await this.runImport(download, joined, choice.primaryPath);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      await this.fulfillment.failDownload(download, message);
-      throw new BadRequestException(message);
+      throw new BadRequestException(await this.failImport(download, error));
     }
   }
 
-  private async runImport(download: BookRequestDownloadRow, request: BookRequestRow, chosenPrimaryPath?: string): Promise<void> {
+  /** Records the failure, with its code where the import classified it, and returns its message. */
+  private async failImport(download: BookRequestDownloadRow, error: unknown): Promise<string> {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof ClassifiedImportError) await this.fulfillment.failDownload(download, message, error.failure);
+    else await this.fulfillment.failDownload(download, message);
+    return message;
+  }
+
+  private async runImport(download: BookRequestDownloadRow, joined: BookRequestJoinedRow, chosenPrimaryPath?: string): Promise<void> {
+    const request = joined.request;
+    if (request.targetLibraryId != null) libraryFilePolicy.assertWritable(request.targetLibraryId, joined.targetLibraryReadOnly ?? false);
     const extractionDirectory = extractionDirectoryFor(this.stagingPath, download.id, randomUUID().slice(0, 8));
     try {
       await this.runImportFromDisk(download, request, extractionDirectory, chosenPrimaryPath);
@@ -181,6 +203,11 @@ export class RequestImportService implements OnApplicationBootstrap {
    * configured for it, which is also what declares the directory the import may read out of.
    */
   private async resolveLocalPath(download: BookRequestDownloadRow, contentPath: string): Promise<ResolvedDownloadPath> {
+    if (download.source === 'upload') {
+      const containmentRoot = requestUploadRoot(this.config.getOrThrow<string>('storage.appDataPath'));
+      await this.pathMappings.assertWithinRoot(containmentRoot, contentPath);
+      return { localPath: contentPath, containmentRoot };
+    }
     if (download.source === 'direct_url') {
       const containmentRoot = directDownloadRoot(this.config.getOrThrow<string>('storage.appDataPath'));
       await this.pathMappings.assertWithinRoot(containmentRoot, contentPath);
@@ -254,6 +281,7 @@ export class RequestImportService implements OnApplicationBootstrap {
       await this.downloads.updateIf(download.id, UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES, {
         status: 'failed',
         errorMessage: 'The request was settled while this download was finishing, so nothing was imported',
+        failureCode: 'removed',
       });
       this.logger.log(
         `[book_request.import] [end] requestId=${request.id} downloadId=${download.id} durationMs=${Date.now() - started} - the request was settled while the download finished, so nothing was imported`,
@@ -273,6 +301,7 @@ export class RequestImportService implements OnApplicationBootstrap {
         totalBytes: download.totalBytes,
       },
       (await this.requests.findRequestViewerIds([request.id])).get(request.id) ?? [],
+      true,
     );
     this.gateway.emitChanged();
 
@@ -294,6 +323,7 @@ export class RequestImportService implements OnApplicationBootstrap {
           await this.downloads.updateIf(download.id, UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES, {
             status: 'failed',
             errorMessage: 'The request was settled while this download was finishing, so nothing was imported',
+            failureCode: 'removed',
           });
           this.gateway.emitChanged();
           return;
@@ -334,7 +364,9 @@ export class RequestImportService implements OnApplicationBootstrap {
       });
 
     await this.removal.cleanupStagedDirectDownload(download);
+    await this.removal.cleanupStagedUpload(download);
     await this.removal.cleanupStagedClientDownload(download);
+    await this.removal.removeCompletedDownload(download);
   }
 
   /**
@@ -349,7 +381,12 @@ export class RequestImportService implements OnApplicationBootstrap {
     extractionDirectory: string,
   ): Promise<{ root: string; plan: ReleasePlan; containmentRoot: string }> {
     const info = await stat(localPath).catch(() => null);
-    if (!info) throw new Error(`The downloaded content is not readable at ${localPath}`);
+    if (!info) {
+      throw new ClassifiedImportError(`The downloaded content is not readable at ${localPath}`, {
+        code: 'DOWNLOAD_UNREADABLE',
+        meta: { path: localPath },
+      });
+    }
 
     const root = info.isDirectory() ? localPath : dirname(localPath);
     const rootName = info.isDirectory() ? basename(localPath) : null;
@@ -575,6 +612,21 @@ export class RequestImportService implements OnApplicationBootstrap {
    * turning a harmless name collision into data loss.
    */
   private async placeUnit(placement: UnitPlacement, containmentRoot: string, download: BookRequestDownloadRow): Promise<void> {
+    using _destinations = await this.paths.beginFileWrites(placement.files.map((file) => file.destPath));
+    const wantsHardlink =
+      download.source === 'direct_url' ||
+      download.source === 'upload' ||
+      (download.downloadClientId !== null && (await this.clients.useHardlinks(download.downloadClientId)));
+    using sourceWrites = new DisposableStack();
+    let linkSources = wantsHardlink;
+    if (wantsHardlink) {
+      try {
+        sourceWrites.use(await this.paths.beginFileWrites(placement.files.map((file) => file.sourcePath)));
+      } catch (error) {
+        if (!(error instanceof ForbiddenException)) throw error;
+        linkSources = false;
+      }
+    }
     const placed: string[] = [];
     const createdDirectories: string[] = [];
 
@@ -591,7 +643,7 @@ export class RequestImportService implements OnApplicationBootstrap {
         if (placement.unitDirectory !== null) {
           await this.createDestinationDirectories(placement.unitDirectory, dirname(file.destPath), createdDirectories);
         }
-        await this.placeFile(file.sourcePath, file.destPath, download);
+        await this.placeFile(file.sourcePath, file.destPath, download, linkSources);
         placed.push(file.destPath);
       }
     } catch (error) {
@@ -642,7 +694,7 @@ export class RequestImportService implements OnApplicationBootstrap {
       if (!onDisk && !claimed) return candidate;
     }
 
-    throw new Error('Could not find a free destination filename in the Book Dock');
+    throw new Error('Could not find a free destination filename in the Library Dock');
   }
 
   /**
@@ -650,17 +702,14 @@ export class RequestImportService implements OnApplicationBootstrap {
    * Radarr and Sonarr fall back to a copy silently; for book-sized files a copy is a perfectly
    * workable steady state, so this says so rather than raising an alarm.
    */
-  private async placeFile(sourceFile: string, destPath: string, download: BookRequestDownloadRow): Promise<void> {
-    const wantsHardlink =
-      download.source === 'direct_url' || (download.downloadClientId !== null && (await this.clients.useHardlinks(download.downloadClientId)));
-
+  private async placeFile(sourceFile: string, destPath: string, download: BookRequestDownloadRow, wantsHardlink: boolean): Promise<void> {
     if (wantsHardlink) {
       try {
         await link(sourceFile, destPath);
         return;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'ENOSYS') throw error;
+        if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'ENOSYS' && code !== 'EROFS') throw error;
         this.logger.warn(
           `[book_request.hardlink] [fail] requestId=${download.requestId} downloadId=${download.id} errorClass=${(error as Error)?.constructor?.name ?? 'Error'} error="${sanitizeLogValue(code ?? '')}" - hardlink unavailable, copying instead; the file now uses disk space twice`,
         );
@@ -671,14 +720,6 @@ export class RequestImportService implements OnApplicationBootstrap {
     // free when it was named and taken by the time it is written would be silently clobbered.
     await copyFile(sourceFile, destPath, constants.COPYFILE_EXCL);
   }
-}
-
-/**
- * `.r00`, `.r01` and `.002` are parts of the archive their first volume opens, not archives in
- * their own right. Feeding them in separately would extract the same release several times over.
- */
-function isContinuationVolume(path: string): boolean {
-  return /\.(?:r\d{2,3}|\d{3})$/i.test(path) && !/\.(?:rar|7z|zip)$/i.test(path);
 }
 
 /**
