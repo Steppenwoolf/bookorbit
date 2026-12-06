@@ -11,6 +11,13 @@ import type { SeriesUnit } from "./series-unit";
 import type { EpubMediaOverlayCapability } from "./epub";
 import { READ_ALONG_FORMAT_PRIORITY } from "./format-priority";
 
+export const PERSONAL_RATING_VALUES = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5] as const;
+
+export interface UpdatePersonalRatingRequest {
+  /** Half-star increments from 0.5 to 5, or null to clear the caller's rating. */
+  rating: number | null;
+}
+
 // Derived rather than duplicated: these two lists describe the same set of formats,
 // and maintaining them separately let BOOK_FORMATS fall behind on azw and kepub.
 export const BOOK_FORMATS = DEFAULT_FORMAT_PRIORITY;
@@ -86,6 +93,7 @@ export type ReadingAttempt = {
   externalId: string | null;
   /** This read's own stars; null when unrated. */
   rating: number | null;
+  ratingExact?: number | null;
   totalSessions: number;
   totalSeconds: number;
   createdAt: string;
@@ -235,6 +243,8 @@ export type BookCard = {
   language: string | null;
   genres: string[];
   rating: number | null;
+  /** Fractional personal rating when present. Fall back to rating. */
+  ratingExact?: number | null;
   readingProgress: number | null;
   readStatus: UserBookStatus | null;
   addedAt: string;
@@ -258,6 +268,8 @@ export type BookCard = {
   collapsedSeries?: import("./series-collapse").CollapsedSeriesInfo;
   /** Present when the book is linked with others the viewer can see. Sent only by servers with `book-links`. */
   linked?: import("./book-link").BookCardLinkInfo;
+  /** `true` when a file of the book has a built story guide. Absent, never `false`, otherwise. Sent only by servers with `story-guide-counts`. */
+  hasStoryGuide?: true;
 };
 
 export type BookDetailFile = {
@@ -353,6 +365,8 @@ export type BookDetail = {
   seriesIndex: SeriesIndex | null;
   seriesMemberships?: BookSeriesMembership[];
   rating: number | null;
+  /** Fractional personal rating when present. Fall back to rating. */
+  ratingExact?: number | null;
   personalNote: string | null;
   personalNoteUpdatedAt: string | null;
   communityRatings: BookCommunityRating[];
@@ -505,22 +519,29 @@ export type BooksPage = {
   size: number;
   /** Books behind the cards, set when a collapse flag folded any together. Equals `total` otherwise. */
   bookTotal?: number;
+  /** `bookTotal` with linked editions counted once, set when the listing folds them (`collapseLinked`). */
+  workTotal?: number;
 };
 
 export type BookFormatFacet = {
   format: BookFilterFormat;
   count: number;
+  /** `count` with linked editions counted once. */
+  workCount: number;
 };
 
 /**
  * Counts for a library's browse header, from the same query as its listing. `total` and the
  * format counts are books, never collapsed-series cards. A format counts every book holding a
  * file in it, which is how the `format` filter matches, and it is counted without the root-level
- * format rule so picking one format still shows the others.
+ * format rule so picking one format still shows the others. The work counts are the same with
+ * linked editions counted once, as a listing with `collapseLinked` shows them.
  */
 export type LibraryBookFacets = {
   total: number;
   libraryTotal: number;
+  workTotal: number;
+  libraryWorkTotal: number;
   formats: BookFormatFacet[];
 };
 

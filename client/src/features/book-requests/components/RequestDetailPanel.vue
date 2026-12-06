@@ -40,7 +40,7 @@ import { useBookRequestDetail } from '../composables/useBookRequestDetail'
 import { useBookRequestProgress } from '../composables/useBookRequestProgress'
 import { useCoalescedRefresh } from '../composables/useCoalescedRefresh'
 import { formatLanguageName } from '@/i18n/formatters'
-import { requestLanguageOptions, useRequestDestinationDefault } from '../composables/useRequestDestinationDefault'
+import { requestLanguageOptions, startingFolderId, useRequestDestinationDefault } from '../composables/useRequestDestinationDefault'
 import { useRequestReview } from '../composables/useRequestReview'
 import { plannedUploadFiles, requestUploadSummary, useRequestUpload } from '../composables/useRequestUpload'
 import { prefetchRequestAttempts } from '../composables/useRequestAttempts'
@@ -103,6 +103,8 @@ const languageOptions = computed(() => {
 })
 const targetLibraryId = ref<number | null>(null)
 const targetFolderId = ref<number | null>(null)
+/** Whether the approver has changed the destination since it was last worked out from the request. */
+const destinationEdited = ref(false)
 
 const requestId = computed(() => Number(route.params.id))
 const canManage = computed(() => hasPermission(Permission.ManageBookRequests))
@@ -122,9 +124,12 @@ const busy = computed(() => actions.isPending(request.value?.id))
 const mediaIcon = computed(() => requestMediaIcon(request.value?.mediaKind ?? 'ebook'))
 const authorLine = computed(() => request.value?.authors.join(', ') ?? '')
 const bookCoverSources = computed(() => (request.value ? requestBookCoverSources(request.value) : []))
-/** Non-empty only while an attempt is held because its release turned out to hold several books. */
-const releaseUnits = computed(() => request.value?.download?.releaseUnits ?? [])
 const isHeld = computed(() => request.value?.status === 'needs_review')
+/**
+ * Non-empty only while an attempt is held because its release turned out to hold several books.
+ * A discarded attempt keeps its list, and the server refuses a choice from it.
+ */
+const releaseUnits = computed(() => (isHeld.value ? (request.value?.download?.releaseUnits ?? []) : []))
 const liveProgress = computed(() => {
   if (!request.value) return null
   return currentRequestProgress(request.value, progressByRequest.value[request.value.id])
@@ -217,8 +222,7 @@ const footerStage = computed<FooterStage | null>(() => {
   if (stagedUpload.value) return 'uploadReady'
   if (canGrab.value) return 'grab'
   if (isHeld.value && canFulfilThis.value && review.value) {
-    if (review.value.bookDockFileId !== null) return 'review'
-    return canFulfill.value ? 'reviewGone' : null
+    return review.value.bookDockFileId !== null ? 'review' : 'reviewGone'
   }
   if (goToBookId.value !== null) return 'done'
   return null
@@ -316,7 +320,7 @@ const releaseMeta = computed(() => {
   return parts
 })
 
-const confirming = ref<'cancel' | 'cancelDownload' | 'cancelUpload' | 'delete' | 'leave' | 'discardImport' | null>(null)
+const confirming = ref<'cancel' | 'cancelDownload' | 'cancelUpload' | 'delete' | 'leave' | 'discardImport' | 'discardRelease' | null>(null)
 
 /**
  * Each dialog names both of its answers, so "Cancel" never stands beside "Cancel request" meaning
@@ -326,6 +330,11 @@ const CONFIRM_COPY = {
   delete: { title: 'bookRequests.confirm.deleteTitle', label: 'bookRequests.confirm.deleteConfirm', keep: 'bookRequests.confirm.keep' },
   leave: { title: 'bookRequests.confirm.leaveTitle', label: 'bookRequests.confirm.leaveConfirm', keep: 'bookRequests.confirm.stay' },
   discardImport: { title: 'bookRequests.confirm.discardImportTitle', label: 'bookRequests.review.discard', keep: 'bookRequests.confirm.goBack' },
+  discardRelease: {
+    title: 'bookRequests.confirm.discardReleaseTitle',
+    label: 'bookRequests.review.discardAndPick',
+    keep: 'bookRequests.confirm.goBack',
+  },
   cancelDownload: {
     title: 'bookRequests.confirm.cancelDownloadTitle',
     label: 'bookRequests.actions.cancelDownload',
@@ -351,6 +360,7 @@ const confirmDescription = computed(() => {
         : 'bookRequests.confirm.discardImportDescription',
     )
   }
+  if (confirming.value === 'discardRelease') return t('bookRequests.confirm.discardReleaseDescription')
   if (confirming.value === 'cancelUpload') return t('bookRequests.confirm.cancelUploadDescription')
   if (confirming.value === 'cancelDownload') {
     return t(alwaysDeletesRemote ? 'bookRequests.confirm.cancelDownloadDescriptionRemoteDelete' : 'bookRequests.confirm.cancelDownloadDescription')
@@ -502,38 +512,48 @@ watch(libraries, () => {
   if (targetLibraryId.value === null) resetDestination()
 })
 
-/** What approving without touching this would do, which is the instance default for its medium. */
-const unpickedDestinationLabel = computed(() => {
+/** The medium this request is for, unless it is a retired one that has no instance default. */
+const requestMediaKind = computed(() => {
   const kind = request.value?.mediaKind
-  const fallback = kind && isBookRequestMediaKind(kind) ? instanceDefaultFor(kind) : NO_RESOLVED_REQUEST_DESTINATION
-  return fallback.libraryName === null
+  return kind && isBookRequestMediaKind(kind) ? kind : undefined
+})
+
+/** What approving without touching this would do, which is the instance default for its medium. */
+const unpickedDestination = computed(() => (requestMediaKind.value ? instanceDefaultFor(requestMediaKind.value) : NO_RESOLVED_REQUEST_DESTINATION))
+
+const unpickedDestinationLabel = computed(() =>
+  unpickedDestination.value.libraryName === null
     ? t('bookRequests.detail.destinationLibraryPlaceholder')
-    : t('bookRequests.search.libraryDefault', { library: fallback.libraryName })
+    : t('bookRequests.search.libraryDefault', { library: unpickedDestination.value.libraryName }),
+)
+
+// The instance default can land after the destination was first worked out, and an approver who has
+// not changed anything yet should see it applied rather than the library's first folder.
+watch(unpickedDestination, () => {
+  if (!destinationEdited.value) resetDestination()
 })
 
 /** What the request already carries, or the only library there is. */
 function resetDestination() {
   const carried = { libraryId: request.value?.targetLibraryId ?? null, folderId: request.value?.targetFolderId ?? null }
-  const destination = resolveDestination(libraries.value, carried)
+  const destination = resolveDestination(libraries.value, carried, true, requestMediaKind.value)
   targetLibraryId.value = destination.libraryId
   targetFolderId.value = destination.folderId
-}
-
-function firstFolderId(libraryId: number | null): number | null {
-  if (libraryId === null) return null
-  return libraries.value.find((library) => library.id === libraryId)?.folders?.[0]?.id ?? null
+  destinationEdited.value = false
 }
 
 function handleLibraryChange(event: Event) {
   const value = Number((event.target as HTMLSelectElement).value)
   targetLibraryId.value = Number.isInteger(value) && value > 0 ? value : null
   // A folder from the library we just left would file the book back into it.
-  targetFolderId.value = firstFolderId(targetLibraryId.value)
+  targetFolderId.value = startingFolderId(libraries.value, targetLibraryId.value, unpickedDestination.value)
+  destinationEdited.value = true
 }
 
 function handleFolderChange(event: Event) {
   const value = Number((event.target as HTMLSelectElement).value)
   targetFolderId.value = Number.isInteger(value) && value > 0 ? value : null
+  destinationEdited.value = true
 }
 
 /** A load that failed once otherwise leaves closing and reopening the drawer as the only retry. */
@@ -836,6 +856,10 @@ function handleDiscardImport() {
   confirming.value = 'discardImport'
 }
 
+function handleDiscardRelease() {
+  confirming.value = 'discardRelease'
+}
+
 /**
  * The dialog stays open until the action settles. Closing it first left `busy` with nothing to
  * render, so a cancellation that has to reach a download client looked instantaneous and finished
@@ -848,7 +872,8 @@ async function handleConfirm() {
   else if (pending === 'cancelDownload') await cancelDownload()
   else if (pending === 'cancelUpload') await cancelUpload()
   else if (pending === 'leave') await leaveRequest()
-  else if (pending === 'discardImport') await discardImport()
+  else if (pending === 'discardImport') await discardImport('bookRequests.toasts.importDiscarded')
+  else if (pending === 'discardRelease') await discardImport('bookRequests.toasts.releaseDiscarded')
   confirming.value = null
 }
 
@@ -867,12 +892,12 @@ async function leaveRequest() {
   drawer?.close()
 }
 
-async function discardImport() {
+async function discardImport(doneKey: string) {
   if (!request.value) return
   const outcome = await actions.discardImport(request.value.id)
   if (!applyUpdate(outcome, 'bookRequests.errors.discardImportFailed')) return
   resetReview()
-  toast.success(t('bookRequests.toasts.importDiscarded'))
+  toast.success(t(doneKey))
 }
 
 function handleConfirmCancel() {
@@ -1302,7 +1327,20 @@ async function handleFileAnyway() {
         </Button>
       </template>
 
-      <Button v-else-if="footerStage === 'reviewGone'" :disabled="busy" @click="openFulfil">{{ t('bookRequests.actions.closeRequest') }}</Button>
+      <!--
+        Nothing in the dock to file or discard, which is also where a release of several books
+        waits. Discarding is what hands the request back to the picker; cancelling ends it. On a
+        phone closing stays in the menu, so the one button that goes back to the picker fits.
+      -->
+      <template v-else-if="footerStage === 'reviewGone'">
+        <Button v-if="canFulfill" class="hidden @min-[30rem]:inline-flex" :disabled="busy" @click="openFulfil">
+          {{ t('bookRequests.actions.closeRequest') }}
+        </Button>
+        <Button variant="destructive-outline" :disabled="busy" @click="handleDiscardRelease">
+          <Trash2 :size="15" aria-hidden="true" />
+          {{ t('bookRequests.review.discardAndPick') }}
+        </Button>
+      </template>
 
       <Button v-else-if="footerStage === 'done' && goToBookId !== null" as-child>
         <RouterLink :to="{ name: 'book-detail', params: { bookId: goToBookId } }">

@@ -14,6 +14,8 @@ export type Collection = {
   syncToKobo: boolean;
   displayOrder: number;
   bookCount: number;
+  /** `bookCount` with linked editions counted once. */
+  workCount?: number;
   memberCount?: number;
   createdAt: string;
   updatedAt: string;

@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import PersonalRatingStars from '@/features/book/components/PersonalRatingStars.vue'
 import { computed, nextTick, ref, useSlots, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  AudioLines,
   BookOpen,
+  Galaxy,
   Combine,
   Download,
   FileSpreadsheet,
@@ -19,6 +22,7 @@ import {
   MoreHorizontal,
   Pencil,
   RefreshCw,
+  Sparkles,
   SquareArrowOutUpRight,
   SquarePen,
   Star,
@@ -41,6 +45,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { useAppInfo } from '@/features/settings/composables/useAppInfo'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import BulkReadingStateDialog from '@/features/book/components/BulkReadingStateDialog.vue'
 import type { BulkReadingStatePatch } from '@/features/book/composables/useBookStatus'
@@ -55,7 +60,7 @@ import { bulkRunLabel } from '@/features/jobs/lib/bulk-runs'
 import { formatNumber } from '@/i18n/formatters'
 import type { MergeSelectionState } from '@/features/book/lib/book-merge'
 import type { LinkSelectionState } from '@/features/book/lib/book-link'
-import { BOOK_LINK_MAX_MEMBERS, BOOK_MERGE_MAX_BOOKS } from '@bookorbit/types'
+import { BOOK_LINK_MAX_MEMBERS, BOOK_MERGE_MAX_BOOKS, Permission, type BookGenerationKind } from '@bookorbit/types'
 
 export type ExportScope = 'primary' | 'all' | 'audio'
 
@@ -79,10 +84,12 @@ const props = withDefaults(
     count: number
     visible: boolean
     inCollection?: boolean
+    allowGeneration?: boolean
     inFlight?: BulkRunInFlight | null
     // Selection is query-scoped (all matching across pages), so individual ids aren't enumerable.
     queryScoped?: boolean
     metadataEditable?: boolean
+    canDelete?: boolean
     readOnlySelection?: boolean
     /** Present when the user may merge books here; its reason says why this selection cannot be merged. */
     merge?: MergeSelectionState | null
@@ -104,6 +111,8 @@ const emit = defineEmits<{
   send: []
   download: [scope: ExportScope]
   'export-metadata': []
+  'export-story-guides': []
+  'open-generation': [kind: BookGenerationKind, event: Event]
   'refresh-metadata': [options: IgnoreCacheOptions]
   're-extract-cover': []
   'embed-audio-cover': []
@@ -124,6 +133,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { hasPermission, isDemoRestrictedAccount } = usePermissions()
+const { storyGuides, readAloud, supportsFeature } = useAppInfo()
 const { search: searchPublisher } = usePublisherSearch()
 const { search: searchSeriesName } = useSeriesNameSearch()
 const { search: searchLanguage } = useLanguageSearch()
@@ -145,7 +155,12 @@ const slots = useSlots()
 const hasCustomContent = computed(() => Boolean(slots.content))
 const canBulkActions = computed(() => !isDemoRestrictedAccount.value)
 const canDownload = computed(() => hasPermission('library_download') && canBulkActions.value)
-const canSetRating = computed(() => hasPermission('library_edit_metadata') && canBulkActions.value)
+const canExportGuides = computed(() => hasPermission('library_generate_story_guide') && canBulkActions.value)
+const canGenerate = computed(() => props.allowGeneration && !props.queryScoped && canBulkActions.value && supportsFeature('bulk-book-generation'))
+const canGenerateReadAloud = computed(
+  () => canGenerate.value && readAloud.value?.workerConfigured && hasPermission(Permission.LibraryGenerateReadAloud),
+)
+const canGenerateStoryGuide = computed(() => canGenerate.value && storyGuides.value?.building && hasPermission(Permission.LibraryGenerateStoryGuide))
 const canEditMetadata = computed(() => hasPermission('library_edit_metadata') && canBulkActions.value && props.metadataEditable !== false)
 const canMoveToLibrary = computed(() => hasPermission('library_edit_metadata') && canBulkActions.value && props.metadataEditable !== false)
 const canMerge = computed(() => props.merge !== null && canBulkActions.value)
@@ -179,7 +194,17 @@ const linkDisabledText = computed(() => {
       return null
   }
 })
-const canShowMoreMenu = computed(() => canDownload.value || canEditMetadata.value || canMoveToLibrary.value || canMerge.value || canLink.value)
+const canShowMoreMenu = computed(
+  () =>
+    canDownload.value ||
+    canExportGuides.value ||
+    canEditMetadata.value ||
+    canMoveToLibrary.value ||
+    canMerge.value ||
+    canLink.value ||
+    canGenerateReadAloud.value ||
+    canGenerateStoryGuide.value,
+)
 const canShare = computed(() => hasPermission('email_send') || canDownload.value)
 const numericFieldSelected = computed(() => bulkField.value === 'publishedYear')
 const arrayFieldSelected = computed(() => (BULK_EDITABLE_ARRAY_FIELDS as readonly string[]).includes(bulkField.value))
@@ -209,6 +234,18 @@ const inFlightAnnouncement = computed(() => {
   return run.waiting ? t('jobsArea.bulk.waiting') : inFlightLabel.value
 })
 
+function onCreateReadAloud(event: Event) {
+  emit('open-generation', 'book-read-aloud', event)
+}
+
+function onBuildStoryGuides(event: Event) {
+  emit('open-generation', 'book-story-guide', event)
+}
+
+function onExportStoryGuides() {
+  emit('export-story-guides')
+}
+
 function handleCancelInFlight() {
   emit('cancel-in-flight')
 }
@@ -217,7 +254,7 @@ function handleHideInFlight() {
   emit('hide-in-flight')
 }
 
-const canConfirmDelete = computed(() => props.count <= 50 || deleteInput.value === 'DELETE')
+const canConfirmDelete = computed(() => props.canDelete && props.count > 0 && (props.count <= 50 || deleteInput.value === 'DELETE'))
 const canApplyFieldValue = computed(() => {
   if (!numericFieldSelected.value) return true
   const trimmed = fieldValue.value.trim()
@@ -235,6 +272,10 @@ function onConfirmDelete() {
   confirmingDelete.value = false
   deleteInput.value = ''
   includeOtherEditions.value = false
+}
+
+function openDeleteConfirmation() {
+  confirmingDelete.value = true
 }
 
 function openReadingStateEditor() {
@@ -370,6 +411,13 @@ function applyFieldEdit() {
 }
 
 watch(
+  () => props.canDelete,
+  (allowed) => {
+    if (!allowed) cancelDelete()
+  },
+)
+
+watch(
   () => props.visible,
   (v) => {
     if (!v) {
@@ -469,7 +517,7 @@ watch(
               <TooltipContent side="top">{{ t('components.selectionActionBar.setReadingStatus') }}</TooltipContent>
             </Tooltip>
 
-            <Tooltip v-if="canSetRating">
+            <Tooltip v-if="canBulkActions">
               <TooltipTrigger as-child>
                 <button
                   data-testid="action-bulk-set-rating"
@@ -637,13 +685,26 @@ watch(
                           </DropdownMenuSubContent>
                         </DropdownMenuSub>
                       </template>
-                      <template v-if="canDownload">
-                        <DropdownMenuSeparator v-if="canEditMetadata" />
-                        <DropdownMenuItem data-testid="action-export-metadata" @click="emit('export-metadata')">
-                          <FileSpreadsheet :size="14" />
-                          <span>{{ t('components.selectionActionBar.exportMetadata') }}</span>
-                        </DropdownMenuItem>
-                      </template>
+                      <DropdownMenuSeparator v-if="canEditMetadata && (canDownload || canExportGuides)" />
+                      <DropdownMenuItem v-if="canDownload" data-testid="action-export-metadata" @click="emit('export-metadata')">
+                        <FileSpreadsheet :size="14" />
+                        <span>{{ t('components.selectionActionBar.exportMetadata') }}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem v-if="canExportGuides" data-testid="action-export-story-guides" @click="onExportStoryGuides">
+                        <Sparkles :size="14" />
+                        <span>{{ t('components.selectionActionBar.exportStoryGuides') }}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator
+                        v-if="(canGenerateReadAloud || canGenerateStoryGuide) && (canDownload || canExportGuides || canEditMetadata)"
+                      />
+                      <DropdownMenuItem v-if="canGenerateReadAloud" data-testid="action-create-read-alouds" @click="onCreateReadAloud">
+                        <AudioLines :size="14" />
+                        <span>{{ t('book.generation.readAloudTitle') }}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem v-if="canGenerateStoryGuide" data-testid="action-build-story-guides" @click="onBuildStoryGuides">
+                        <Galaxy :size="14" />
+                        <span>{{ t('book.generation.storyGuideTitle') }}</span>
+                      </DropdownMenuItem>
                       <template v-if="canMoveToLibrary">
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
@@ -699,16 +760,16 @@ watch(
               <TooltipContent side="top">{{ t('components.selectionActionBar.moreActions') }}</TooltipContent>
             </Tooltip>
 
-            <div v-if="hasPermission('library_delete_books')" :class="DIVIDER" />
+            <div v-if="canDelete" :class="DIVIDER" />
 
-            <Tooltip v-if="hasPermission('library_delete_books')">
+            <Tooltip v-if="canDelete">
               <TooltipTrigger as-child>
                 <button
                   data-testid="action-delete"
                   :disabled="count === 0"
                   :class="[BTN_ICON, count > 0 ? BTN_DESTRUCTIVE : BTN_DISABLED]"
                   :aria-label="t('components.selectionActionBar.deleteSelected')"
-                  @click="confirmingDelete = true"
+                  @click="openDeleteConfirmation"
                 >
                   <Trash2 :size="ICON_SIZE" />
                 </button>
@@ -751,7 +812,7 @@ watch(
               t('components.selectionActionBar.setRatingLabel')
             }}</span>
             <div :class="DIVIDER" />
-            <button v-for="n in [1, 2, 3, 4, 5]" :key="n" :class="BTN_TEXT_PRIMARY" @click="onSetRating(n)">{{ n }}</button>
+            <PersonalRatingStars :rating="null" interactive :size="18" @rate="onSetRating" />
             <button :class="BTN_TEXT_CANCEL" @click="clearRating">{{ t('components.selectionActionBar.clear') }}</button>
             <div :class="DIVIDER" />
             <button :class="BTN_TEXT_CANCEL" @click="ratingMenuOpen = false">{{ t('common.cancel') }}</button>

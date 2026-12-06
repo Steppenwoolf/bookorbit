@@ -3,8 +3,9 @@ import { SQL, and, count, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
+import { workCountSql } from '../../db/book-work-key';
 import * as schema from '../../db/schema';
-import { bookMetadata, books, collectionBooks, collections } from '../../db/schema';
+import { bookLinks, bookMetadata, books, collectionBooks, collections } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -25,9 +26,10 @@ const collectionFields = {
   updatedAt: collections.updatedAt,
 };
 
-const collectionFieldsWithVisibleBookCount = {
+const collectionFieldsWithVisibleCounts = {
   ...collectionFields,
   bookCount: sql<number>`count(distinct ${books.id})::int`,
+  workCount: workCountSql,
 };
 
 @Injectable()
@@ -36,10 +38,11 @@ export class CollectionRepository {
 
   findAllVisibleForUser(userId: number, visibleBooksWhere: SQL | undefined) {
     return this.db
-      .select(collectionFieldsWithVisibleBookCount)
+      .select(collectionFieldsWithVisibleCounts)
       .from(collections)
       .leftJoin(collectionBooks, eq(collections.id, collectionBooks.collectionId))
       .leftJoin(books, and(eq(books.id, collectionBooks.bookId), ne(books.status, 'processing'), visibleBooksWhere))
+      .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
       .where(or(eq(collections.userId, userId), eq(collections.isPublic, true)))
       .groupBy(collections.id, collections.userId)
       .orderBy(collections.displayOrder, collections.name);
@@ -52,12 +55,13 @@ export class CollectionRepository {
     );
     return this.db
       .select({
-        ...collectionFieldsWithVisibleBookCount,
+        ...collectionFieldsWithVisibleCounts,
         memberCount: sql<number>`count(distinct case when ${books.id} in (${bookIdList}) then ${books.id} end)::int`,
       })
       .from(collections)
       .leftJoin(collectionBooks, eq(collections.id, collectionBooks.collectionId))
       .leftJoin(books, and(eq(books.id, collectionBooks.bookId), ne(books.status, 'processing'), visibleBooksWhere))
+      .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
       .where(or(eq(collections.userId, userId), and(eq(collections.isPublic, true), eq(collections.isCollaborative, true))))
       .groupBy(collections.id, collections.userId)
       .orderBy(collections.displayOrder, collections.name);
@@ -69,10 +73,11 @@ export class CollectionRepository {
 
   findByIdForViewer(id: number, userId: number, isSuperuser: boolean, visibleBooksWhere: SQL | undefined) {
     return this.db
-      .select(collectionFieldsWithVisibleBookCount)
+      .select(collectionFieldsWithVisibleCounts)
       .from(collections)
       .leftJoin(collectionBooks, eq(collections.id, collectionBooks.collectionId))
       .leftJoin(books, and(eq(books.id, collectionBooks.bookId), ne(books.status, 'processing'), visibleBooksWhere))
+      .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
       .where(isSuperuser ? eq(collections.id, id) : and(eq(collections.id, id), or(eq(collections.userId, userId), eq(collections.isPublic, true))))
       .groupBy(collections.id, collections.userId)
       .limit(1);
