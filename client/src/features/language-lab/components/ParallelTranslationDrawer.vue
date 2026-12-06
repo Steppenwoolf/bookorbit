@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { Check, Columns2, Copy, Loader2, RefreshCw, X } from '@lucide/vue'
+import { ArrowLeft, Check, Columns2, Copy, Loader2, RefreshCw, X } from '@lucide/vue'
 import { copyToClipboard } from '@/lib/clipboard'
 import { translateWithHub } from '../api/languageApi'
 import type { LanguageTranslateResponse, TranslateMode } from '../types'
@@ -23,6 +23,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: []
+  back: []
 }>()
 
 const TARGET_LANGUAGES = [
@@ -85,12 +86,21 @@ watch(
   <Teleport to="body">
     <div v-if="visible" class="fixed inset-0 z-[70] flex items-end justify-center bg-scrim/60 p-4 sm:items-center" @click="emit('close')">
       <div
-        class="flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
+        class="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
         @click.stop
         @mousedown.stop
+        @wheel.stop
       >
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
           <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              @click="emit('back')"
+            >
+              <ArrowLeft :size="14" />
+              <span>Назад</span>
+            </button>
             <Columns2 :size="16" class="text-primary" />
             <h3 class="text-sm font-semibold">Паралельний перегляд та аналіз</h3>
             <span v-if="result" class="rounded bg-muted px-2 py-0.5 text-[11px] font-medium">
@@ -142,13 +152,13 @@ watch(
           </div>
         </div>
 
-        <div class="grid flex-1 grid-cols-1 divide-y divide-border overflow-y-auto md:grid-cols-2 md:divide-x md:divide-y-0">
-          <div class="space-y-2 p-5">
+        <div class="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border overflow-hidden md:grid-cols-2 md:divide-x md:divide-y-0">
+          <div class="min-h-0 space-y-2 overflow-y-auto overscroll-contain p-5">
             <div class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Оригінал</div>
             <p class="whitespace-pre-wrap text-sm leading-relaxed text-foreground">{{ text }}</p>
           </div>
 
-          <div class="space-y-3 p-5">
+          <div class="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-5">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Переклад і розбір</span>
               <button

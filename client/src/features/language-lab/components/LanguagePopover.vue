@@ -108,11 +108,12 @@ onMounted(() => {
     <template v-if="visible">
       <div class="fixed inset-0 z-[65]" @click="emit('close')" />
       <div
-        class="fixed bottom-6 right-6 z-[66] w-[26rem] max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-card p-4 text-card-foreground shadow-2xl"
+        class="fixed bottom-6 right-6 z-[66] flex max-h-[80vh] w-[26rem] max-w-[calc(100vw-2rem)] flex-col rounded-xl border border-border bg-card p-4 text-card-foreground shadow-2xl"
         @mousedown.stop
         @click.stop
+        @wheel.stop
       >
-        <div class="mb-2 flex items-center justify-between gap-2">
+        <div class="mb-2 flex shrink-0 items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <span>Переклад</span>
             <span v-if="result" class="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
@@ -135,7 +136,7 @@ onMounted(() => {
           </button>
         </div>
 
-        <p class="mb-2 line-clamp-2 rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+        <p class="mb-2 max-h-24 shrink-0 overflow-y-auto overscroll-contain rounded-md bg-muted/60 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
           {{ text }}
         </p>
 
@@ -156,29 +157,31 @@ onMounted(() => {
           </button>
         </div>
 
-        <div v-else-if="result" class="space-y-2.5">
-          <p class="text-sm font-medium leading-relaxed text-foreground">
-            {{ result.translation }}
-          </p>
-
-          <div v-if="hasGrammar" class="space-y-1 rounded-lg border border-border/70 bg-muted/40 p-2.5 text-xs">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span v-if="result.article" class="rounded bg-primary/15 px-1.5 py-0.5 font-semibold text-primary">
-                {{ result.article }}
-              </span>
-              <span v-if="result.lemma" class="font-semibold text-foreground">
-                {{ result.lemma }}
-              </span>
-              <span v-if="result.plural" class="text-muted-foreground">
-                · мн.: {{ result.plural }}
-              </span>
-            </div>
-            <p v-if="result.grammar_note" class="leading-relaxed text-muted-foreground">
-              {{ result.grammar_note }}
+        <div v-else-if="result" class="flex min-h-0 flex-1 flex-col gap-2.5">
+          <div class="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain pr-1">
+            <p class="whitespace-pre-wrap text-sm font-medium leading-relaxed text-foreground">
+              {{ result.translation }}
             </p>
+
+            <div v-if="hasGrammar" class="space-y-1 rounded-lg border border-border/70 bg-muted/40 p-2.5 text-xs">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span v-if="result.article" class="rounded bg-primary/15 px-1.5 py-0.5 font-semibold text-primary">
+                  {{ result.article }}
+                </span>
+                <span v-if="result.lemma" class="font-semibold text-foreground">
+                  {{ result.lemma }}
+                </span>
+                <span v-if="result.plural" class="text-muted-foreground">
+                  · мн.: {{ result.plural }}
+                </span>
+              </div>
+              <p v-if="result.grammar_note" class="leading-relaxed text-muted-foreground">
+                {{ result.grammar_note }}
+              </p>
+            </div>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+          <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-border/60 pt-2">
             <div class="flex items-center gap-1.5">
               <button
                 v-if="result.provider !== 'lm_studio'"

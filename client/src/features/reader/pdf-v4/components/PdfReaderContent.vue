@@ -64,6 +64,11 @@ function handleOpenParallel(payload: { text: string; result: LanguageTranslateRe
   parallelInitialResult.value = payload.result
   showParallelDrawer.value = true
 }
+
+function handleBackToPopover() {
+  showParallelDrawer.value = false
+  showLanguagePopover.value = true
+}
 const { zoomLevel, zoomMode, currentPageIndex, pageCount, viewRotation } = useStageState()
 const documentStatus = useDocument((document) => document.status)
 const documentPageCount = useDocument((document) => document.pageCount)
@@ -604,6 +609,7 @@ onUnmounted(() => {
       :visible="showParallelDrawer"
       :text="translationText"
       :initial-result="parallelInitialResult"
+      @back="handleBackToPopover"
       @close="showParallelDrawer = false"
     />
   </div>
