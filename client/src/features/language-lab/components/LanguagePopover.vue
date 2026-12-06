@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Check, Columns2, Copy, Loader2, RefreshCw, Sparkles, X } from '@lucide/vue'
+import { BookmarkPlus, Check, Columns2, Copy, Loader2, RefreshCw, Sparkles, X } from '@lucide/vue'
 import { copyToClipboard } from '@/lib/clipboard'
-import { translateWithHub } from '../api/languageApi'
+import { saveVocabularyEntry, translateWithHub } from '../api/languageApi'
+import { formatProviderLabel, loadLanguagePrefs, saveLanguagePrefs } from '../utils/languagePrefs'
 import type { LanguageTranslateResponse, TranslateMode } from '../types'
 
 const props = withDefaults(
@@ -12,10 +13,11 @@ const props = withDefaults(
     context?: string
     sourceLang?: string
     targetLang?: string
+    bookId?: number
   }>(),
   {
     sourceLang: 'de',
-    targetLang: 'uk',
+    targetLang: '',
   },
 )
 
@@ -24,23 +26,17 @@ const emit = defineEmits<{
   openParallel: [payload: { text: string; context?: string; result: LanguageTranslateResponse | null }]
 }>()
 
+const initialPrefs = loadLanguagePrefs()
 const loading = ref(false)
 const error = ref<string | null>(null)
 const result = ref<LanguageTranslateResponse | null>(null)
 const copied = ref(false)
-const currentMode = ref<TranslateMode>('auto')
+const savingVocab = ref(false)
+const savedVocab = ref(false)
+const currentMode = ref<TranslateMode>(initialPrefs.mode)
+const activeTargetLang = ref<string>(props.targetLang || initialPrefs.targetLang)
 
-const providerLabel = computed(() => {
-  if (!result.value) return ''
-  switch (result.value.provider) {
-    case 'lm_studio':
-      return 'LM Studio (hy-mt3-7b)'
-    case 'deepl':
-      return 'DeepL'
-    case 'google':
-      return 'Google'
-  }
-})
+const providerLabel = computed(() => formatProviderLabel(result.value?.provider))
 
 const hasGrammar = computed(() => {
   const r = result.value
@@ -51,6 +47,8 @@ async function runTranslate(mode: TranslateMode = currentMode.value) {
   const trimmed = props.text.trim()
   if (!trimmed) return
   currentMode.value = mode
+  savedVocab.value = false
+  saveLanguagePrefs({ targetLang: activeTargetLang.value, mode })
   loading.value = true
   error.value = null
   try {
@@ -58,7 +56,7 @@ async function runTranslate(mode: TranslateMode = currentMode.value) {
       text: trimmed,
       context: props.context,
       from: props.sourceLang,
-      to: props.targetLang,
+      to: activeTargetLang.value,
       mode,
     })
   } catch (err) {
@@ -86,12 +84,38 @@ function handleOpenParallel() {
   })
 }
 
+async function handleSaveVocabulary() {
+  if (!result.value || savingVocab.value) return
+  savingVocab.value = true
+  try {
+    await saveVocabularyEntry({
+      word: props.text.trim(),
+      translation: result.value.translation,
+      lemma: result.value.lemma,
+      article: result.value.article,
+      plural: result.value.plural,
+      grammarNote: result.value.grammar_note,
+      context: props.context,
+      sourceLang: props.sourceLang,
+      targetLang: activeTargetLang.value,
+      bookId: props.bookId,
+    })
+    savedVocab.value = true
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Не вдалося зберегти слово'
+  } finally {
+    savingVocab.value = false
+  }
+}
+
 watch(
   () => [props.visible, props.text],
   ([vis]) => {
     if (vis) {
-      currentMode.value = 'auto'
-      void runTranslate('auto')
+      const prefs = loadLanguagePrefs()
+      activeTargetLang.value = props.targetLang || prefs.targetLang
+      currentMode.value = prefs.mode
+      void runTranslate(currentMode.value)
     }
   },
 )
@@ -119,12 +143,8 @@ onMounted(() => {
             <span v-if="result" class="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
               {{ providerLabel }}
             </span>
-            <span v-if="result?.cached" class="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-              кеш
-            </span>
-            <span v-if="result?.fallback" class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
-              резерв
-            </span>
+            <span v-if="result?.cached" class="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary"> кеш </span>
+            <span v-if="result?.fallback" class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400"> резерв </span>
           </div>
           <button
             type="button"
@@ -136,7 +156,9 @@ onMounted(() => {
           </button>
         </div>
 
-        <p class="mb-2 max-h-24 shrink-0 overflow-y-auto overscroll-contain rounded-md bg-muted/60 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
+        <p
+          class="mb-2 max-h-24 shrink-0 overflow-y-auto overscroll-contain rounded-md bg-muted/60 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground"
+        >
           {{ text }}
         </p>
 
@@ -171,9 +193,7 @@ onMounted(() => {
                 <span v-if="result.lemma" class="font-semibold text-foreground">
                   {{ result.lemma }}
                 </span>
-                <span v-if="result.plural" class="text-muted-foreground">
-                  · мн.: {{ result.plural }}
-                </span>
+                <span v-if="result.plural" class="text-muted-foreground"> · мн.: {{ result.plural }} </span>
               </div>
               <p v-if="result.grammar_note" class="leading-relaxed text-muted-foreground">
                 {{ result.grammar_note }}
@@ -199,6 +219,16 @@ onMounted(() => {
               >
                 <Columns2 :size="12" />
                 <span>Паралельно</span>
+              </button>
+              <button
+                type="button"
+                :disabled="savingVocab"
+                class="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-60"
+                @click="handleSaveVocabulary"
+              >
+                <Check v-if="savedVocab" :size="12" class="text-green-500" />
+                <BookmarkPlus v-else :size="12" class="text-primary" />
+                <span>{{ savedVocab ? 'Збережено' : 'У словник' }}</span>
               </button>
             </div>
             <button

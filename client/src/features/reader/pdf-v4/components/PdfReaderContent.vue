@@ -601,6 +601,7 @@ onUnmounted(() => {
     <LanguagePopover
       :visible="showLanguagePopover"
       :text="translationText"
+      :book-id="props.bookId"
       @close="showLanguagePopover = false"
       @open-parallel="handleOpenParallel"
     />
@@ -609,6 +610,7 @@ onUnmounted(() => {
       :visible="showParallelDrawer"
       :text="translationText"
       :initial-result="parallelInitialResult"
+      :book-id="props.bookId"
       @back="handleBackToPopover"
       @close="showParallelDrawer = false"
     />

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { ArrowLeft, Check, Columns2, Copy, Loader2, RefreshCw, X } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { ArrowLeft, BookmarkPlus, Check, Columns2, Copy, Loader2, RefreshCw, X } from '@lucide/vue'
 import { copyToClipboard } from '@/lib/clipboard'
-import { translateWithHub } from '../api/languageApi'
+import { saveVocabularyEntry, translateWithHub } from '../api/languageApi'
+import { formatProviderLabel, loadLanguagePrefs, saveLanguagePrefs } from '../utils/languagePrefs'
 import type { LanguageTranslateResponse, TranslateMode } from '../types'
 
 const props = withDefaults(
@@ -13,11 +14,12 @@ const props = withDefaults(
     initialResult?: LanguageTranslateResponse | null
     sourceLang?: string
     targetLang?: string
+    bookId?: number
   }>(),
   {
     initialResult: null,
     sourceLang: 'de',
-    targetLang: 'uk',
+    targetLang: '',
   },
 )
 
@@ -32,16 +34,22 @@ const TARGET_LANGUAGES = [
   { code: 'pl', label: 'Polski' },
 ]
 
-const mode = ref<TranslateMode>('deep')
-const selectedTargetLang = ref(props.targetLang)
+const initialPrefs = loadLanguagePrefs()
+const mode = ref<TranslateMode>(initialPrefs.mode)
+const selectedTargetLang = ref(props.targetLang || initialPrefs.targetLang)
 const loading = ref(false)
 const error = ref<string | null>(null)
 const result = ref<LanguageTranslateResponse | null>(props.initialResult)
 const copied = ref(false)
+const savingVocab = ref(false)
+const savedVocab = ref(false)
+const providerLabel = computed(() => formatProviderLabel(result.value?.provider))
 
 async function runTranslate() {
   const trimmed = props.text.trim()
   if (!trimmed) return
+  savedVocab.value = false
+  saveLanguagePrefs({ targetLang: selectedTargetLang.value, mode: mode.value })
   loading.value = true
   error.value = null
   try {
@@ -69,10 +77,37 @@ async function handleCopy() {
   }, 1500)
 }
 
+async function handleSaveVocabulary() {
+  if (!result.value || savingVocab.value) return
+  savingVocab.value = true
+  try {
+    await saveVocabularyEntry({
+      word: props.text.trim(),
+      translation: result.value.translation,
+      lemma: result.value.lemma,
+      article: result.value.article,
+      plural: result.value.plural,
+      grammarNote: result.value.grammar_note,
+      context: props.context,
+      sourceLang: props.sourceLang,
+      targetLang: selectedTargetLang.value,
+      bookId: props.bookId,
+    })
+    savedVocab.value = true
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Не вдалося зберегти слово'
+  } finally {
+    savingVocab.value = false
+  }
+}
+
 watch(
   () => [props.visible, props.text, props.initialResult],
   ([vis]) => {
     if (vis) {
+      const prefs = loadLanguagePrefs()
+      selectedTargetLang.value = props.targetLang || prefs.targetLang
+      mode.value = prefs.mode
       result.value = props.initialResult
       if (!result.value || result.value.provider !== 'lm_studio') {
         void runTranslate()
@@ -104,29 +139,28 @@ watch(
             <Columns2 :size="16" class="text-primary" />
             <h3 class="text-sm font-semibold">Паралельний перегляд та аналіз</h3>
             <span v-if="result" class="rounded bg-muted px-2 py-0.5 text-[11px] font-medium">
-              {{ result.provider }}
+              {{ providerLabel }}
             </span>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
             <div class="inline-flex rounded-lg border border-border p-0.5 text-xs">
               <button
-                v-for="m in (['auto', 'fast', 'deep'] as const)"
+                v-for="m in ['auto', 'fast', 'deep'] as const"
                 :key="m"
                 type="button"
                 class="rounded-md px-2 py-1 capitalize transition-colors"
                 :class="mode === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
-                @click="mode = m; runTranslate()"
+                @click="
+                  mode = m
+                  runTranslate()
+                "
               >
                 {{ m }}
               </button>
             </div>
 
-            <select
-              v-model="selectedTargetLang"
-              class="rounded-lg border border-border bg-background px-2 py-1 text-xs"
-              @change="runTranslate()"
-            >
+            <select v-model="selectedTargetLang" class="rounded-lg border border-border bg-background px-2 py-1 text-xs" @change="runTranslate()">
               <option v-for="lang in TARGET_LANGUAGES" :key="lang.code" :value="lang.code">
                 {{ lang.label }}
               </option>
@@ -161,16 +195,27 @@ watch(
           <div class="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-5">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Переклад і розбір</span>
-              <button
-                v-if="result?.translation"
-                type="button"
-                class="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-[11px] hover:bg-muted/80"
-                @click="handleCopy"
-              >
-                <Check v-if="copied" :size="12" class="text-green-500" />
-                <Copy v-else :size="12" />
-                <span>{{ copied ? 'Скопійовано' : 'Копіювати' }}</span>
-              </button>
+              <div v-if="result?.translation" class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  :disabled="savingVocab"
+                  class="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-60"
+                  @click="handleSaveVocabulary"
+                >
+                  <Check v-if="savedVocab" :size="12" class="text-green-500" />
+                  <BookmarkPlus v-else :size="12" class="text-primary" />
+                  <span>{{ savedVocab ? 'Збережено' : 'У словник' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-[11px] hover:bg-muted/80"
+                  @click="handleCopy"
+                >
+                  <Check v-if="copied" :size="12" class="text-green-500" />
+                  <Copy v-else :size="12" />
+                  <span>{{ copied ? 'Скопійовано' : 'Копіювати' }}</span>
+                </button>
+              </div>
             </div>
 
             <div v-if="loading" class="flex items-center gap-2 py-6 text-xs text-muted-foreground">

@@ -7,6 +7,7 @@ import {
   BookPlus,
   Highlighter,
   History,
+  Languages,
   LayoutDashboard,
   Library,
   PackageOpen,
@@ -85,6 +86,7 @@ export interface SidebarNavEntry {
   /** A hidden row comes back while its accent badge counts work waiting on the user. */
   returnsWithWork?: boolean
   tourId?: string
+  fallbackLabel?: string
 }
 
 export interface ResolvedSidebarNavEntry {
@@ -97,6 +99,7 @@ export interface ResolvedSidebarNavEntry {
   signal: SidebarNavSignal | null
   returnsWithWork: boolean
   tourId?: string
+  fallbackLabel?: string
 }
 
 export interface SidebarNavZone {
@@ -266,6 +269,15 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     isActive: (route) => route.name === 'annotations',
     badge: browseBadge('annotations'),
   },
+  {
+    id: 'vocabulary',
+    labelKey: 'components.sidebar.vocabulary',
+    fallbackLabel: 'Словник',
+    icon: Languages,
+    zone: 'reading',
+    to: { name: 'vocabulary' },
+    isActive: (route) => route.name === 'vocabulary',
+  },
 ]
 
 export function isNavEntryAllowed(entry: SidebarNavEntry, context: NavContext): boolean {
@@ -351,7 +363,7 @@ export function useSidebarNav(getOutstandingRequestTotal: () => number = () => 0
       labelKey: ZONE_LABEL_KEYS[zoneId],
       sectionId: ZONE_SECTION_IDS[zoneId],
       entries: SIDEBAR_NAV_REGISTRY.filter((entry) => entry.zone === zoneId && isNavEntryAllowed(entry, context.value)).map((entry) =>
-        resolveNavEntry(entry, context.value, route, t(entry.labelKey)),
+        resolveNavEntry(entry, context.value, route, te(entry.labelKey) ? t(entry.labelKey) : (entry.fallbackLabel ?? entry.labelKey)),
       ),
     })).filter((zone) => zone.entries.length > 0),
   )

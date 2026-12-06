@@ -46,7 +46,9 @@ import SelectionPopup from './epub/components/SelectionPopup.vue'
 import ReaderSearchPanel from './epub/components/ReaderSearchPanel.vue'
 import NoteDialog from './shared/components/NoteDialog.vue'
 import DictionaryPopover from './epub/components/DictionaryPopover.vue'
-import TranslationPopover from './epub/components/TranslationPopover.vue'
+import LanguagePopover from '@/features/language-lab/components/LanguagePopover.vue'
+import ParallelTranslationDrawer from '@/features/language-lab/components/ParallelTranslationDrawer.vue'
+import type { LanguageTranslateResponse } from '@/features/language-lab/types'
 import TranslationSheet from './epub/components/TranslationSheet.vue'
 import KeyboardShortcutsModal from './epub/components/KeyboardShortcutsModal.vue'
 import CbzReaderView from './cbz/CbzReaderView.vue'
@@ -267,6 +269,9 @@ const dictionaryPosition = ref({ x: 0, y: 0, showBelow: false })
 const showTranslation = ref(false)
 const translationText = ref('')
 const translationPosition = ref({ x: 0, y: 0, showBelow: false })
+const showParallelTranslation = ref(false)
+const parallelTranslationText = ref('')
+const parallelInitialResult = ref<LanguageTranslateResponse | null>(null)
 const isMobile = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0)
 
 function getLookupPosition() {
@@ -286,6 +291,19 @@ function handleTranslate() {
   translationText.value = selection.text.value
   translationPosition.value = getLookupPosition()
   selection.dismiss()
+  showTranslation.value = true
+}
+
+function handleOpenParallelTranslation(payload: { text: string; context?: string; result: LanguageTranslateResponse | null }) {
+  showTranslation.value = false
+  parallelTranslationText.value = payload.text
+  parallelInitialResult.value = payload.result
+  showParallelTranslation.value = true
+}
+
+function handleBackFromParallel() {
+  showParallelTranslation.value = false
+  translationText.value = parallelTranslationText.value
   showTranslation.value = true
 }
 
@@ -1794,11 +1812,24 @@ onUnmounted(() => {
       @close="showDictionary = false"
     />
 
-    <TranslationPopover
+    <LanguagePopover
       v-if="showTranslation && !isMobile"
+      :visible="showTranslation && !isMobile"
       :text="translationText"
-      :position="translationPosition"
+      :source-lang="bookLanguage || 'de'"
+      :book-id="bookId"
       @close="showTranslation = false"
+      @open-parallel="handleOpenParallelTranslation"
+    />
+
+    <ParallelTranslationDrawer
+      :visible="showParallelTranslation"
+      :text="parallelTranslationText"
+      :initial-result="parallelInitialResult"
+      :source-lang="bookLanguage || 'de'"
+      :book-id="bookId"
+      @close="showParallelTranslation = false"
+      @back="handleBackFromParallel"
     />
 
     <TranslationSheet v-if="showTranslation && isMobile" :text="translationText" @close="showTranslation = false" />

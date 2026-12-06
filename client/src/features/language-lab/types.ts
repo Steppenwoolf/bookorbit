@@ -28,3 +28,46 @@ export interface LanguageHealthResponse {
   deeplConfigured: boolean
   cacheCount: number
 }
+
+export type SrsGrade = 'again' | 'hard' | 'good' | 'easy'
+
+export interface VocabularyEntry {
+  id: number
+  userId: number
+  bookId: number | null
+  word: string
+  lemma: string | null
+  article: string | null
+  plural: string | null
+  translation: string
+  grammarNote: string | null
+  context: string | null
+  sourceLang: string
+  targetLang: string
+  easeFactor: number
+  intervalDays: number
+  repetitions: number
+  nextReviewAt: string
+  lastReviewedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SaveVocabularyRequest {
+  word: string
+  translation: string
+  lemma?: string
+  article?: string
+  plural?: string
+  grammarNote?: string
+  context?: string
+  sourceLang?: string
+  targetLang?: string
+  bookId?: number
+}
+
+export interface VocabularyListResponse {
+  items: VocabularyEntry[]
+  total: number
+  dueCount: number
+}
