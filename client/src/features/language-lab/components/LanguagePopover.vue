@@ -1,0 +1,215 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { Check, Columns2, Copy, Loader2, RefreshCw, Sparkles, X } from '@lucide/vue'
+import { copyToClipboard } from '@/lib/clipboard'
+import { translateWithHub } from '../api/languageApi'
+import type { LanguageTranslateResponse, TranslateMode } from '../types'
+
+const props = withDefaults(
+  defineProps<{
+    visible: boolean
+    text: string
+    context?: string
+    sourceLang?: string
+    targetLang?: string
+  }>(),
+  {
+    sourceLang: 'de',
+    targetLang: 'uk',
+  },
+)
+
+const emit = defineEmits<{
+  close: []
+  openParallel: [payload: { text: string; context?: string; result: LanguageTranslateResponse | null }]
+}>()
+
+const loading = ref(false)
+const error = ref<string | null>(null)
+const result = ref<LanguageTranslateResponse | null>(null)
+const copied = ref(false)
+const currentMode = ref<TranslateMode>('auto')
+
+const providerLabel = computed(() => {
+  if (!result.value) return ''
+  switch (result.value.provider) {
+    case 'lm_studio':
+      return 'LM Studio (hy-mt3-7b)'
+    case 'deepl':
+      return 'DeepL'
+    case 'google':
+      return 'Google'
+  }
+})
+
+const hasGrammar = computed(() => {
+  const r = result.value
+  return Boolean(r && (r.article || r.lemma || r.plural || r.grammar_note))
+})
+
+async function runTranslate(mode: TranslateMode = currentMode.value) {
+  const trimmed = props.text.trim()
+  if (!trimmed) return
+  currentMode.value = mode
+  loading.value = true
+  error.value = null
+  try {
+    result.value = await translateWithHub({
+      text: trimmed,
+      context: props.context,
+      from: props.sourceLang,
+      to: props.targetLang,
+      mode,
+    })
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Помилка перекладу'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function handleCopy() {
+  if (!result.value?.translation) return
+  const ok = await copyToClipboard(result.value.translation)
+  if (!ok) return
+  copied.value = true
+  setTimeout(() => {
+    copied.value = false
+  }, 1500)
+}
+
+function handleOpenParallel() {
+  emit('openParallel', {
+    text: props.text,
+    context: props.context,
+    result: result.value,
+  })
+}
+
+watch(
+  () => [props.visible, props.text],
+  ([vis]) => {
+    if (vis) {
+      currentMode.value = 'auto'
+      void runTranslate('auto')
+    }
+  },
+)
+
+onMounted(() => {
+  if (props.visible && props.text.trim()) {
+    void runTranslate('auto')
+  }
+})
+</script>
+
+<template>
+  <Teleport to="body">
+    <template v-if="visible">
+      <div class="fixed inset-0 z-[65]" @click="emit('close')" />
+      <div
+        class="fixed bottom-6 right-6 z-[66] w-[26rem] max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-card p-4 text-card-foreground shadow-2xl"
+        @mousedown.stop
+        @click.stop
+      >
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+            <span>Переклад</span>
+            <span v-if="result" class="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+              {{ providerLabel }}
+            </span>
+            <span v-if="result?.cached" class="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+              кеш
+            </span>
+            <span v-if="result?.fallback" class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+              резерв
+            </span>
+          </div>
+          <button
+            type="button"
+            class="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Закрити"
+            @click="emit('close')"
+          >
+            <X :size="14" />
+          </button>
+        </div>
+
+        <p class="mb-2 line-clamp-2 rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+          {{ text }}
+        </p>
+
+        <div v-if="loading" class="flex items-center gap-2 py-4 text-xs text-muted-foreground">
+          <Loader2 :size="15" class="animate-spin text-primary" />
+          <span>Перекладаю...</span>
+        </div>
+
+        <div v-else-if="error" class="space-y-2 py-2">
+          <p class="text-xs text-destructive">{{ error }}</p>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
+            @click="runTranslate(currentMode)"
+          >
+            <RefreshCw :size="12" />
+            <span>Повторити</span>
+          </button>
+        </div>
+
+        <div v-else-if="result" class="space-y-2.5">
+          <p class="text-sm font-medium leading-relaxed text-foreground">
+            {{ result.translation }}
+          </p>
+
+          <div v-if="hasGrammar" class="space-y-1 rounded-lg border border-border/70 bg-muted/40 p-2.5 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span v-if="result.article" class="rounded bg-primary/15 px-1.5 py-0.5 font-semibold text-primary">
+                {{ result.article }}
+              </span>
+              <span v-if="result.lemma" class="font-semibold text-foreground">
+                {{ result.lemma }}
+              </span>
+              <span v-if="result.plural" class="text-muted-foreground">
+                · мн.: {{ result.plural }}
+              </span>
+            </div>
+            <p v-if="result.grammar_note" class="leading-relaxed text-muted-foreground">
+              {{ result.grammar_note }}
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+            <div class="flex items-center gap-1.5">
+              <button
+                v-if="result.provider !== 'lm_studio'"
+                type="button"
+                class="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                @click="runTranslate('deep')"
+              >
+                <Sparkles :size="12" class="text-primary" />
+                <span>Глибокий розбір</span>
+              </button>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                @click="handleOpenParallel"
+              >
+                <Columns2 :size="12" />
+                <span>Паралельно</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-[11px] font-medium hover:bg-muted/80"
+              @click="handleCopy"
+            >
+              <Check v-if="copied" :size="12" class="text-green-500" />
+              <Copy v-else :size="12" />
+              <span>{{ copied ? 'Скопійовано' : 'Копіювати' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </template>
+  </Teleport>
+</template>

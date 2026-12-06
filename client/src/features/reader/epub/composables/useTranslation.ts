@@ -1,11 +1,12 @@
 import { ref } from 'vue'
+import { translateWithHub } from '@/features/language-lab/api/languageApi'
 import { translateWithGoogle } from '../services/google-translate'
 import { translateWithAzure } from '../services/azure-translate'
-import { SUPPORTED_LANGUAGES, TRANSLATION_CHAR_LIMIT } from '../services/translation.types'
+import { LINGUA_HUB_CHAR_LIMIT, SUPPORTED_LANGUAGES, TRANSLATION_CHAR_LIMIT } from '../services/translation.types'
 import type { TranslationResult } from '../services/translation.types'
 
 const STORAGE_KEY = 'translation_target_lang'
-const DEFAULT_LANG = 'en'
+const DEFAULT_LANG = 'uk'
 
 function loadPersistedLang(): string {
   try {
@@ -41,8 +42,8 @@ export function useTranslation() {
   async function translate(text: string, lang: string): Promise<void> {
     const trimmed = text.trim()
 
-    if (trimmed.length > TRANSLATION_CHAR_LIMIT) {
-      error.value = `Selection is too long. Please select ${TRANSLATION_CHAR_LIMIT} characters or fewer.`
+    if (trimmed.length > LINGUA_HUB_CHAR_LIMIT) {
+      error.value = `Selection is too long. Please select ${LINGUA_HUB_CHAR_LIMIT} characters or fewer.`
       result.value = null
       return
     }
@@ -56,6 +57,24 @@ export function useTranslation() {
     loading.value = true
     error.value = null
     result.value = null
+
+    try {
+      const hubRes = await translateWithHub({ text: trimmed, from: 'auto', to: lang, mode: 'auto' })
+      result.value = {
+        translatedText: hubRes.translation,
+        detectedSourceLang: 'auto',
+        provider: 'LinguaHub',
+      }
+      loading.value = false
+      return
+    } catch {
+      // Fall back to direct Google/Azure if gateway is unreachable and length fits legacy limit
+      if (trimmed.length > TRANSLATION_CHAR_LIMIT) {
+        error.value = `Gateway unavailable and text exceeds ${TRANSLATION_CHAR_LIMIT} chars.`
+        loading.value = false
+        return
+      }
+    }
 
     try {
       const res = await translateWithGoogle(trimmed, lang)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Copy, FileText, Highlighter, Trash2 } from '@lucide/vue'
+import { Check, Copy, FileText, Highlighter, Languages, Trash2 } from '@lucide/vue'
 import { ANNOTATION_HIGHLIGHT_COLORS } from '@bookorbit/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { copyToClipboard } from '@/lib/clipboard'
@@ -19,6 +19,7 @@ const emit = defineEmits<{
   copy: []
   highlight: [color: string, style: string]
   note: []
+  translate: []
   deleteAnnotation: [id: number]
   dismiss: []
 }>()
@@ -128,6 +129,20 @@ async function handleCopy() {
             </button>
           </TooltipTrigger>
           <TooltipContent>{{ t('reader.note.title') }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip v-if="props.selectedText">
+          <TooltipTrigger as-child>
+            <button
+              class="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              aria-label="Перекласти"
+              :disabled="props.disabled"
+              @click="emit('translate')"
+            >
+              <Languages :size="15" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Перекласти</TooltipContent>
         </Tooltip>
 
         <Tooltip v-if="overlappingAnnotationId !== null">

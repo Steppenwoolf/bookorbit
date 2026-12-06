@@ -98,6 +98,7 @@ import { StorygraphModule } from './modules/storygraph/storygraph.module';
 import { CustomMetadataModule } from './modules/custom-metadata/custom-metadata.module';
 import { CustomIconModule } from './modules/custom-icon/custom-icon.module';
 import { AccountActivityModule } from './modules/account-activity/account-activity.module';
+import { LanguageModule } from './modules/language/language.module';
 import { SharedReadingInsightsModule } from './modules/shared-reading-insights/shared-reading-insights.module';
 import { BookDuplicatesModule } from './modules/book-duplicates/book-duplicates.module';
 import { BookGenerationModule } from './modules/book-generation/book-generation.module';
@@ -257,6 +258,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     SetupOverviewModule,
     BulkRunsModule,
     BookGenerationModule,
+    LanguageModule,
   ],
   providers: [
     // Before the audit interceptor, so an audited route records the book the request now lands on.

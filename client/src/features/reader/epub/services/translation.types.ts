@@ -1,9 +1,10 @@
 export const TRANSLATION_CHAR_LIMIT = 500
+export const LINGUA_HUB_CHAR_LIMIT = 20000
 
 export interface TranslationResult {
   translatedText: string
   detectedSourceLang: string
-  provider: 'Google' | 'Azure'
+  provider: 'Google' | 'Azure' | 'LinguaHub'
 }
 
 export interface SupportedLanguage {
@@ -12,6 +13,7 @@ export interface SupportedLanguage {
 }
 
 export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
+  { code: 'uk', name: 'Ukrainian' },
   { code: 'en', name: 'English' },
   { code: 'es', name: 'Spanish' },
   { code: 'fr', name: 'French' },

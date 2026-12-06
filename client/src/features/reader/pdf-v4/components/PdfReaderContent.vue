@@ -21,6 +21,9 @@ import { usePdfInteractionMode } from '../composables/usePdfInteractionMode'
 import { usePdfSidebarLayout, type PdfSidebarTab } from '../composables/usePdfSidebarLayout'
 import NoteDialog from '../../shared/components/NoteDialog.vue'
 import PdfSelectionPopup from './PdfSelectionPopup.vue'
+import LanguagePopover from '@/features/language-lab/components/LanguagePopover.vue'
+import ParallelTranslationDrawer from '@/features/language-lab/components/ParallelTranslationDrawer.vue'
+import type { LanguageTranslateResponse } from '@/features/language-lab/types'
 
 const props = defineProps<{
   bookId: number
@@ -42,6 +45,25 @@ const emit = defineEmits<{
 }>()
 
 const stage = useStage()
+const translationText = ref('')
+const showLanguagePopover = ref(false)
+const showParallelDrawer = ref(false)
+const parallelInitialResult = ref<LanguageTranslateResponse | null>(null)
+
+function handleTranslateSelection() {
+  const text = highlights.selectedText.value.trim()
+  if (!text) return
+  translationText.value = text
+  showLanguagePopover.value = true
+  highlights.dismissPopup?.()
+}
+
+function handleOpenParallel(payload: { text: string; result: LanguageTranslateResponse | null }) {
+  showLanguagePopover.value = false
+  translationText.value = payload.text
+  parallelInitialResult.value = payload.result
+  showParallelDrawer.value = true
+}
 const { zoomLevel, zoomMode, currentPageIndex, pageCount, viewRotation } = useStageState()
 const documentStatus = useDocument((document) => document.status)
 const documentPageCount = useDocument((document) => document.pageCount)
@@ -526,6 +548,7 @@ onUnmounted(() => {
                   :disabled="highlights.isSaving.value"
                   @highlight="handleHighlightAction"
                   @note="handleHighlightNote"
+                  @translate="handleTranslateSelection"
                   @delete-annotation="handleDeleteHighlight"
                   @dismiss="handleHighlightDismiss"
                 />
@@ -568,6 +591,20 @@ onUnmounted(() => {
       @update:modelValue="handleHighlightNoteText"
       @save="handleHighlightSaveNote"
       @cancel="handleHighlightCancelNote"
+    />
+
+    <LanguagePopover
+      :visible="showLanguagePopover"
+      :text="translationText"
+      @close="showLanguagePopover = false"
+      @open-parallel="handleOpenParallel"
+    />
+
+    <ParallelTranslationDrawer
+      :visible="showParallelDrawer"
+      :text="translationText"
+      :initial-result="parallelInitialResult"
+      @close="showParallelDrawer = false"
     />
   </div>
 </template>
