@@ -197,7 +197,7 @@ export class CollectionService {
     }
 
     const effPublic = dto.isPublic !== undefined ? dto.isPublic : existing.isPublic;
-    const effCollab = !effPublic ? false : (dto.isCollaborative !== undefined ? dto.isCollaborative : existing.isCollaborative);
+    const effCollab = !effPublic ? false : dto.isCollaborative !== undefined ? dto.isCollaborative : existing.isCollaborative;
     try {
       await this.collectionRepo.update(id, existing.userId, {
         ...(dto.name !== undefined && { name: dto.name }),
