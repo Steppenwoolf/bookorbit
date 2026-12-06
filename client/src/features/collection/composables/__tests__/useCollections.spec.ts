@@ -15,6 +15,7 @@ function makeCollection(overrides: Partial<Collection> = {}): Collection {
     icon: 'FolderOpen',
     description: null,
     isPublic: false,
+    isCollaborative: false,
     coverAspectRatio: '2/3',
     isOwner: true,
     syncToKobo: false,

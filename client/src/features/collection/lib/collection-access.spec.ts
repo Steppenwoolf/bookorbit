@@ -10,6 +10,7 @@ function makeCollection(id: number, isOwner: boolean): Collection {
     icon: 'FolderOpen',
     description: null,
     isPublic: !isOwner,
+    isCollaborative: false,
     coverAspectRatio: '2/3',
     isOwner,
     syncToKobo: false,

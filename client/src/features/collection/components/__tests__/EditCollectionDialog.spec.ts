@@ -27,6 +27,7 @@ function makeCollection(overrides: Partial<Collection> = {}): Collection {
     icon: 'Headphones',
     description: null,
     isPublic: false,
+    isCollaborative: false,
     coverAspectRatio: '2/3',
     isOwner: true,
     syncToKobo: false,
