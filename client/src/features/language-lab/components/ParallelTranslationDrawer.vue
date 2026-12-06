@@ -67,6 +67,11 @@ async function runTranslate() {
   }
 }
 
+function selectMode(nextMode: TranslateMode) {
+  mode.value = nextMode
+  void runTranslate()
+}
+
 async function handleCopy() {
   if (!result.value?.translation) return
   const ok = await copyToClipboard(result.value.translation)
@@ -151,10 +156,7 @@ watch(
                 type="button"
                 class="rounded-md px-2 py-1 capitalize transition-colors"
                 :class="mode === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
-                @click="
-                  mode = m
-                  runTranslate()
-                "
+                @click="selectMode(m)"
               >
                 {{ m }}
               </button>
