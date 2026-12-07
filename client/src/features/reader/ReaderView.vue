@@ -49,7 +49,6 @@ import DictionaryPopover from './epub/components/DictionaryPopover.vue'
 import LanguagePopover from '@/features/language-lab/components/LanguagePopover.vue'
 import ParallelTranslationDrawer from '@/features/language-lab/components/ParallelTranslationDrawer.vue'
 import type { LanguageTranslateResponse } from '@/features/language-lab/types'
-import TranslationSheet from './epub/components/TranslationSheet.vue'
 import KeyboardShortcutsModal from './epub/components/KeyboardShortcutsModal.vue'
 import CbzReaderView from './cbz/CbzReaderView.vue'
 import AudiobookReaderView from './audiobook/AudiobookReaderView.vue'
@@ -1813,8 +1812,8 @@ onUnmounted(() => {
     />
 
     <LanguagePopover
-      v-if="showTranslation && !isMobile"
-      :visible="showTranslation && !isMobile"
+      v-if="showTranslation"
+      :visible="showTranslation"
       :text="translationText"
       :source-lang="bookLanguage || 'de'"
       :book-id="bookId"
@@ -1831,8 +1830,6 @@ onUnmounted(() => {
       @close="showParallelTranslation = false"
       @back="handleBackFromParallel"
     />
-
-    <TranslationSheet v-if="showTranslation && isMobile" :text="translationText" @close="showTranslation = false" />
 
     <KeyboardShortcutsModal v-if="showHelpModal" @close="showHelpModal = false" />
   </div>
