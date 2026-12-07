@@ -2,9 +2,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { BookmarkPlus, Check, Columns2, Copy, Loader2, RefreshCw, Sparkles, X } from '@lucide/vue'
 import { copyToClipboard } from '@/lib/clipboard'
-import { saveVocabularyEntry, translateWithHub } from '../api/languageApi'
+import { listVocabularyDecks, saveVocabularyEntry, translateWithHub } from '../api/languageApi'
 import { formatProviderLabel, loadLanguagePrefs, saveLanguagePrefs } from '../utils/languagePrefs'
-import type { LanguageTranslateResponse, TranslateMode } from '../types'
+import type { LanguageTranslateResponse, TranslateMode, VocabularyDeck } from '../types'
 
 const props = withDefaults(
   defineProps<{
@@ -35,6 +35,20 @@ const savingVocab = ref(false)
 const savedVocab = ref(false)
 const currentMode = ref<TranslateMode>(initialPrefs.mode)
 const activeTargetLang = ref<string>(props.targetLang || initialPrefs.targetLang)
+const decks = ref<VocabularyDeck[]>([])
+const selectedDeckId = ref<number | undefined>(initialPrefs.selectedDeckId)
+
+async function loadDecks() {
+  try {
+    const res = await listVocabularyDecks(props.sourceLang)
+    decks.value = res.decks
+    if (!selectedDeckId.value || !res.decks.some((d) => d.id === selectedDeckId.value)) {
+      selectedDeckId.value = res.decks.find((d) => d.isDefault)?.id ?? res.decks[0]?.id
+    }
+  } catch {
+    // Non-blocking
+  }
+}
 
 const providerLabel = computed(() => formatProviderLabel(result.value?.provider))
 
@@ -100,7 +114,9 @@ async function handleSaveVocabulary() {
       sourceLang: props.sourceLang,
       targetLang: activeTargetLang.value,
       bookId: props.bookId,
+      deckId: selectedDeckId.value,
     })
+    saveLanguagePrefs({ selectedDeckId: selectedDeckId.value })
     savedVocab.value = true
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Не вдалося зберегти слово'
@@ -116,6 +132,7 @@ watch(
       const prefs = loadLanguagePrefs()
       activeTargetLang.value = props.targetLang || prefs.targetLang
       currentMode.value = prefs.mode
+      void loadDecks()
       void runTranslate(currentMode.value)
     }
   },
@@ -123,6 +140,7 @@ watch(
 
 onMounted(() => {
   if (props.visible && props.text.trim()) {
+    void loadDecks()
     void runTranslate('auto')
   }
 })
@@ -221,6 +239,17 @@ onMounted(() => {
                 <Columns2 :size="12" />
                 <span>Паралельно</span>
               </button>
+              <select
+                v-if="decks.length > 0"
+                v-model="selectedDeckId"
+                class="max-w-[110px] truncate rounded-md border border-border bg-background px-1.5 py-1 text-[11px]"
+                title="Словник для збереження"
+                @change="saveLanguagePrefs({ selectedDeckId })"
+              >
+                <option v-for="d in decks" :key="d.id" :value="d.id">
+                  {{ d.name }}
+                </option>
+              </select>
               <button
                 type="button"
                 :disabled="savingVocab"

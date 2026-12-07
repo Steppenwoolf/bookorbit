@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { BookOpenCheck, CheckCircle2, Eye, Layers, Loader2, Search, Trash2 } from '@lucide/vue'
-import { deleteVocabularyEntry, listVocabularyEntries, reviewVocabularyEntry } from '../api/languageApi'
-import type { SrsGrade, VocabularyEntry } from '../types'
+import { BookOpenCheck, CheckCircle2, Eye, FolderPlus, Layers, Loader2, Search, Trash2, Upload, X } from '@lucide/vue'
+import {
+  createVocabularyDeck,
+  deleteVocabularyDeck,
+  deleteVocabularyEntry,
+  importVocabularyDeck,
+  listVocabularyDecks,
+  listVocabularyEntries,
+  reviewVocabularyEntry,
+} from '../api/languageApi'
+import type { DeckKind, SrsGrade, VocabularyDeck, VocabularyEntry } from '../types'
 
 type TabMode = 'srs' | 'list'
 
 const activeTab = ref<TabMode>('srs')
 const loading = ref(false)
 const error = ref<string | null>(null)
+
+const languages = ref<string[]>(['de'])
+const selectedLang = ref<string>('de')
+const decks = ref<VocabularyDeck[]>([])
+const selectedDeckId = ref<number | 'all'>('all')
+
 const items = ref<VocabularyEntry[]>([])
 const total = ref(0)
 const dueCount = ref(0)
@@ -20,7 +34,38 @@ const dueQueue = ref<VocabularyEntry[]>([])
 const revealed = ref(false)
 const grading = ref(false)
 
+// Create deck modal
+const showCreateModal = ref(false)
+const newDeckName = ref('')
+const newDeckKind = ref<DeckKind>('thematic')
+const newDeckLang = ref('de')
+const creatingDeck = ref(false)
+
+// Import modal
+const showImportModal = ref(false)
+const importText = ref('')
+const importing = ref(false)
+const importResult = ref<string | null>(null)
+
+const thematicDecks = computed(() => decks.value.filter((d) => d.kind === 'thematic'))
+const customDecks = computed(() => decks.value.filter((d) => d.kind === 'custom'))
+const activeDeck = computed(() => (selectedDeckId.value === 'all' ? null : (decks.value.find((d) => d.id === selectedDeckId.value) ?? null)))
 const currentCard = computed(() => dueQueue.value[0] ?? null)
+
+async function loadDecks() {
+  try {
+    const res = await listVocabularyDecks(selectedLang.value === 'all' ? undefined : selectedLang.value)
+    decks.value = res.decks
+    if (res.languages.length > 0) {
+      languages.value = res.languages
+    }
+    if (selectedDeckId.value !== 'all' && !res.decks.some((d) => d.id === selectedDeckId.value)) {
+      selectedDeckId.value = 'all'
+    }
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Помилка завантаження словників'
+  }
+}
 
 async function loadList() {
   loading.value = true
@@ -28,6 +73,8 @@ async function loadList() {
   try {
     const res = await listVocabularyEntries({
       dueOnly: dueOnly.value,
+      deckId: selectedDeckId.value === 'all' ? undefined : selectedDeckId.value,
+      sourceLang: selectedLang.value === 'all' ? undefined : selectedLang.value,
       search: searchQuery.value.trim() || undefined,
       limit: 200,
     })
@@ -46,7 +93,12 @@ async function loadDueQueue() {
   error.value = null
   revealed.value = false
   try {
-    const res = await listVocabularyEntries({ dueOnly: true, limit: 100 })
+    const res = await listVocabularyEntries({
+      dueOnly: true,
+      deckId: selectedDeckId.value === 'all' ? undefined : selectedDeckId.value,
+      sourceLang: selectedLang.value === 'all' ? undefined : selectedLang.value,
+      limit: 100,
+    })
     dueQueue.value = res.items
     dueCount.value = res.dueCount
     total.value = Math.max(total.value, res.total)
@@ -54,6 +106,85 @@ async function loadDueQueue() {
     error.value = err instanceof Error ? err.message : 'Помилка завантаження карток'
   } finally {
     loading.value = false
+  }
+}
+
+async function reloadCurrentView() {
+  await loadDecks()
+  if (activeTab.value === 'srs') {
+    await loadDueQueue()
+  } else {
+    await loadList()
+  }
+}
+
+function openCreateModal() {
+  newDeckLang.value = selectedLang.value === 'all' ? 'de' : selectedLang.value
+  showCreateModal.value = true
+}
+
+function openImportModal() {
+  importResult.value = null
+  showImportModal.value = true
+}
+
+async function handleCreateDeck() {
+  if (!newDeckName.value.trim() || creatingDeck.value) return
+  creatingDeck.value = true
+  error.value = null
+  try {
+    const created = await createVocabularyDeck({
+      name: newDeckName.value.trim(),
+      kind: newDeckKind.value,
+      sourceLang: newDeckLang.value.trim() || 'de',
+    })
+    showCreateModal.value = false
+    newDeckName.value = ''
+    selectedLang.value = created.sourceLang
+    await loadDecks()
+    selectedDeckId.value = created.id
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Не вдалося створити словник'
+  } finally {
+    creatingDeck.value = false
+  }
+}
+
+async function handleDeleteDeck(deck: VocabularyDeck) {
+  if (deck.isDefault) return
+  try {
+    await deleteVocabularyDeck(deck.id)
+    if (selectedDeckId.value === deck.id) {
+      selectedDeckId.value = 'all'
+    }
+    await reloadCurrentView()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Не вдалося видалити словник'
+  }
+}
+
+async function handleImportFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  importText.value = await file.text()
+  input.value = ''
+}
+
+async function handleImportSubmit() {
+  if (!activeDeck.value || !importText.value.trim() || importing.value) return
+  importing.value = true
+  importResult.value = null
+  error.value = null
+  try {
+    const res = await importVocabularyDeck(activeDeck.value.id, importText.value)
+    importResult.value = `Імпортовано записів: ${res.imported}`
+    importText.value = ''
+    await reloadCurrentView()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Помилка імпорту'
+  } finally {
+    importing.value = false
   }
 }
 
@@ -69,6 +200,7 @@ async function handleGrade(grade: SrsGrade) {
       dueQueue.value.push(card)
     }
     revealed.value = false
+    void loadDecks()
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Не вдалося зберегти оцінку'
   } finally {
@@ -76,12 +208,13 @@ async function handleGrade(grade: SrsGrade) {
   }
 }
 
-async function handleDelete(id: number) {
+async function handleDeleteEntry(id: number) {
   try {
     await deleteVocabularyEntry(id)
     items.value = items.value.filter((item) => item.id !== id)
     dueQueue.value = dueQueue.value.filter((item) => item.id !== id)
     total.value = Math.max(0, total.value - 1)
+    void loadDecks()
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Не вдалося видалити запис'
   }
@@ -102,13 +235,27 @@ watch(activeTab, (tab) => {
   }
 })
 
-watch([dueOnly], () => {
+watch(selectedLang, () => {
+  selectedDeckId.value = 'all'
+  void reloadCurrentView()
+})
+
+watch(selectedDeckId, () => {
+  if (activeTab.value === 'srs') {
+    void loadDueQueue()
+  } else {
+    void loadList()
+  }
+})
+
+watch(dueOnly, () => {
   if (activeTab.value === 'list') {
     void loadList()
   }
 })
 
 onMounted(async () => {
+  await loadDecks()
   await loadDueQueue()
   if (dueQueue.value.length === 0) {
     activeTab.value = 'list'
@@ -118,35 +265,125 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-6 sm:px-6">
+  <div class="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-6">
+    <!-- Top Header -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-xl font-semibold text-foreground">Словник та тренування</h1>
+        <h1 class="text-xl font-semibold text-foreground">Словники та тренування</h1>
         <p class="mt-0.5 text-xs text-muted-foreground">
-          До повторення зараз: <span class="font-semibold text-primary">{{ dueCount }}</span>
+          До повторення зараз: <span class="font-semibold text-primary">{{ dueQueue.length }}</span>
         </p>
       </div>
 
-      <div class="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Language Filter -->
+        <select
+          v-model="selectedLang"
+          class="rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground uppercase"
+          title="Мова вивчення"
+        >
+          <option value="all">Усі мови</option>
+          <option v-for="lang in languages" :key="lang" :value="lang">{{ lang }}</option>
+        </select>
+
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors"
-          :class="activeTab === 'srs' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
-          @click="activeTab = 'srs'"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted"
+          @click="openCreateModal"
         >
-          <Layers :size="14" />
-          <span>Тренування ({{ dueCount }})</span>
+          <FolderPlus :size="14" class="text-primary" />
+          <span>Новий словник</span>
         </button>
+
         <button
+          v-if="activeDeck"
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors"
-          :class="activeTab === 'list' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
-          @click="activeTab = 'list'"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted"
+          @click="openImportModal"
         >
-          <BookOpenCheck :size="14" />
-          <span>Список слів</span>
+          <Upload :size="14" class="text-primary" />
+          <span>Імпорт</span>
         </button>
+
+        <div class="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-medium transition-colors"
+            :class="activeTab === 'srs' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+            @click="activeTab = 'srs'"
+          >
+            <Layers :size="14" />
+            <span>Тренування</span>
+          </button>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-medium transition-colors"
+            :class="activeTab === 'list' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+            @click="activeTab = 'list'"
+          >
+            <BookOpenCheck :size="14" />
+            <span>Список</span>
+          </button>
+        </div>
       </div>
+    </div>
+
+    <!-- Deck Selector Bar: General -> Thematic -> Custom -->
+    <div class="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card/60 p-3 text-xs">
+      <button
+        type="button"
+        class="rounded-lg px-3 py-1.5 font-medium transition-colors"
+        :class="selectedDeckId === 'all' ? 'bg-primary text-primary-foreground' : 'bg-muted/60 text-foreground hover:bg-muted'"
+        @click="selectedDeckId = 'all'"
+      >
+        Загальний словник
+      </button>
+
+      <template v-if="thematicDecks.length > 0">
+        <span class="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Тематичні:</span>
+        <div
+          v-for="deck in thematicDecks"
+          :key="deck.id"
+          class="inline-flex items-center gap-1 rounded-lg border border-border/70 px-2.5 py-1 transition-colors"
+          :class="selectedDeckId === deck.id ? 'bg-primary text-primary-foreground border-primary' : 'bg-background hover:bg-muted'"
+        >
+          <button type="button" class="font-medium" @click="selectedDeckId = deck.id">
+            {{ deck.name }} ({{ deck.dueCount }}/{{ deck.totalCount }})
+          </button>
+          <button
+            v-if="!deck.isDefault"
+            type="button"
+            class="opacity-70 hover:opacity-100"
+            title="Видалити словник"
+            @click.stop="handleDeleteDeck(deck)"
+          >
+            <X :size="12" />
+          </button>
+        </div>
+      </template>
+
+      <template v-if="customDecks.length > 0">
+        <span class="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Користувацькі:</span>
+        <div
+          v-for="deck in customDecks"
+          :key="deck.id"
+          class="inline-flex items-center gap-1 rounded-lg border border-border/70 px-2.5 py-1 transition-colors"
+          :class="selectedDeckId === deck.id ? 'bg-primary text-primary-foreground border-primary' : 'bg-background hover:bg-muted'"
+        >
+          <button type="button" class="font-medium" @click="selectedDeckId = deck.id">
+            {{ deck.name }} ({{ deck.dueCount }}/{{ deck.totalCount }})
+          </button>
+          <button
+            v-if="!deck.isDefault"
+            type="button"
+            class="opacity-70 hover:opacity-100"
+            title="Видалити словник"
+            @click.stop="handleDeleteDeck(deck)"
+          >
+            <X :size="12" />
+          </button>
+        </div>
+      </template>
     </div>
 
     <div v-if="error" class="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
@@ -166,9 +403,7 @@ onMounted(async () => {
       >
         <CheckCircle2 :size="36" class="text-green-500" />
         <div class="text-base font-semibold text-foreground">На сьогодні все повторено</div>
-        <p class="max-w-md text-xs text-muted-foreground">
-          Виділяйте нові слова або фрази під час читання та натискайте «У словник», щоб поповнити картки.
-        </p>
+        <p class="max-w-md text-xs text-muted-foreground">Виділяйте слова під час читання або імпортуйте тематичний словник через кнопку «Імпорт».</p>
       </div>
 
       <div v-else class="mx-auto flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-sm">
@@ -294,7 +529,7 @@ onMounted(async () => {
                 type="button"
                 class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
                 title="Видалити"
-                @click="handleDelete(entry.id)"
+                @click="handleDeleteEntry(entry.id)"
               >
                 <Trash2 :size="14" />
               </button>
@@ -314,5 +549,108 @@ onMounted(async () => {
         </div>
       </div>
     </template>
+
+    <!-- Create Deck Modal -->
+    <div v-if="showCreateModal" class="fixed inset-0 z-[70] flex items-center justify-center bg-scrim/60 p-4" @click="showCreateModal = false">
+      <div class="w-full max-w-md space-y-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl" @click.stop>
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold">Новий словник</h3>
+          <button type="button" class="text-muted-foreground hover:text-foreground" @click="showCreateModal = false">
+            <X :size="16" />
+          </button>
+        </div>
+
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="mb-1 block text-muted-foreground">Назва</label>
+            <input
+              v-model="newDeckName"
+              type="text"
+              placeholder="Наприклад: B2 Wortschatz або IT Німецька"
+              class="w-full rounded-lg border border-border bg-background px-3 py-2 text-foreground"
+            />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="mb-1 block text-muted-foreground">Тип</label>
+              <select v-model="newDeckKind" class="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-foreground">
+                <option value="thematic">Тематичний</option>
+                <option value="custom">Користувацький</option>
+              </select>
+            </div>
+            <div>
+              <label class="mb-1 block text-muted-foreground">Мова (ISO)</label>
+              <input
+                v-model="newDeckLang"
+                type="text"
+                placeholder="de"
+                class="w-full rounded-lg border border-border bg-background px-3 py-2 text-foreground"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2">
+          <button type="button" class="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted" @click="showCreateModal = false">
+            Скасувати
+          </button>
+          <button
+            type="button"
+            :disabled="creatingDeck || !newDeckName.trim()"
+            class="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-60"
+            @click="handleCreateDeck"
+          >
+            Створити
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Import Modal -->
+    <div
+      v-if="showImportModal && activeDeck"
+      class="fixed inset-0 z-[70] flex items-center justify-center bg-scrim/60 p-4"
+      @click="showImportModal = false"
+    >
+      <div class="w-full max-w-xl space-y-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl" @click.stop>
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold">Імпорт у словник «{{ activeDeck.name }}»</h3>
+          <button type="button" class="text-muted-foreground hover:text-foreground" @click="showImportModal = false">
+            <X :size="16" />
+          </button>
+        </div>
+
+        <p class="text-[11px] leading-relaxed text-muted-foreground">
+          Формат CSV/TSV (розділювач `;`, `,` або Tab): <code>слово;переклад;артикль;лема;множина;примітка;контекст</code> або JSON-масив.
+        </p>
+
+        <input type="file" accept=".csv,.tsv,.txt,.json" class="block w-full text-xs text-muted-foreground" @change="handleImportFile" />
+
+        <textarea
+          v-model="importText"
+          rows="7"
+          placeholder="Haus;будинок;das;Haus;Häuser&#10;entscheiden;вирішувати"
+          class="w-full rounded-xl border border-border bg-background p-3 font-mono text-xs text-foreground"
+        />
+
+        <div v-if="importResult" class="rounded-lg bg-green-500/10 px-3 py-2 text-xs text-green-600 dark:text-green-400">
+          {{ importResult }}
+        </div>
+
+        <div class="flex justify-end gap-2">
+          <button type="button" class="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted" @click="showImportModal = false">
+            Закрити
+          </button>
+          <button
+            type="button"
+            :disabled="importing || !importText.trim()"
+            class="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-60"
+            @click="handleImportSubmit"
+          >
+            {{ importing ? 'Імпортую...' : 'Імпортувати' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

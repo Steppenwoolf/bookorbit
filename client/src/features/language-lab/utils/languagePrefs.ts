@@ -5,6 +5,7 @@ const PREFS_STORAGE_KEY = 'bookorbit.language.prefs'
 export interface LanguagePrefs {
   targetLang: string
   mode: TranslateMode
+  selectedDeckId?: number
 }
 
 const DEFAULT_PREFS: LanguagePrefs = {
@@ -20,7 +21,8 @@ export function loadLanguagePrefs(): LanguagePrefs {
     const parsed = JSON.parse(raw) as Partial<LanguagePrefs>
     const targetLang = typeof parsed.targetLang === 'string' && parsed.targetLang.trim() ? parsed.targetLang.trim() : 'uk'
     const mode: TranslateMode = parsed.mode === 'auto' || parsed.mode === 'fast' || parsed.mode === 'deep' ? parsed.mode : 'auto'
-    return { targetLang, mode }
+    const selectedDeckId = typeof parsed.selectedDeckId === 'number' && parsed.selectedDeckId > 0 ? parsed.selectedDeckId : undefined
+    return { targetLang, mode, selectedDeckId }
   } catch {
     return { ...DEFAULT_PREFS }
   }

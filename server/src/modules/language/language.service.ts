@@ -1,12 +1,21 @@
-import { BadGatewayException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, desc, eq, ilike, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { vocabularyEntries, type VocabularyEntry } from '../../db/schema/language';
+import { vocabularyDecks, vocabularyEntries, type VocabularyDeck, type VocabularyEntry } from '../../db/schema/language';
 import { TranslateDto } from './dto/translate.dto';
-import type { ListVocabularyQueryDto, ReviewVocabularyDto, SaveVocabularyDto, SrsGrade } from './dto/vocabulary.dto';
+import type {
+  CreateDeckDto,
+  ImportVocabularyDto,
+  ImportVocabularyItemDto,
+  ListVocabularyQueryDto,
+  ReviewVocabularyDto,
+  SaveVocabularyDto,
+  SrsGrade,
+  UpdateDeckDto,
+} from './dto/vocabulary.dto';
 
 export interface GatewayTranslateResponse {
   translation: string;
@@ -84,15 +93,207 @@ export class LanguageService {
     return (await response.json()) as GatewayHealthResponse;
   }
 
+  async ensureDefaultDeck(userId: number, sourceLang = 'de', targetLang = 'uk'): Promise<VocabularyDeck> {
+    const normSource = sourceLang.trim().toLowerCase() || 'de';
+    const normTarget = targetLang.trim().toLowerCase() || 'uk';
+    const [existing] = await this.db
+      .select()
+      .from(vocabularyDecks)
+      .where(and(eq(vocabularyDecks.userId, userId), eq(vocabularyDecks.sourceLang, normSource), eq(vocabularyDecks.isDefault, true)))
+      .limit(1);
+
+    if (existing) return existing;
+
+    const [created] = await this.db
+      .insert(vocabularyDecks)
+      .values({
+        userId,
+        name: 'З книг',
+        description: 'Слова, збережені під час читання книг',
+        kind: 'custom',
+        sourceLang: normSource,
+        targetLang: normTarget,
+        isDefault: true,
+      })
+      .onConflictDoUpdate({
+        target: [vocabularyDecks.userId, vocabularyDecks.name, vocabularyDecks.sourceLang],
+        set: { isDefault: true, updatedAt: new Date() },
+      })
+      .returning();
+
+    return created;
+  }
+
+  async listDecks(
+    userId: number,
+    sourceLang?: string,
+  ): Promise<{
+    decks: Array<VocabularyDeck & { totalCount: number; dueCount: number }>;
+    languages: string[];
+  }> {
+    await this.ensureDefaultDeck(userId, sourceLang || 'de', 'uk');
+
+    const now = new Date();
+    const deckConditions: SQL[] = [eq(vocabularyDecks.userId, userId)];
+    if (sourceLang?.trim()) {
+      deckConditions.push(eq(vocabularyDecks.sourceLang, sourceLang.trim().toLowerCase()));
+    }
+
+    const [decks, counts, langRows] = await Promise.all([
+      this.db
+        .select()
+        .from(vocabularyDecks)
+        .where(and(...deckConditions))
+        .orderBy(desc(vocabularyDecks.isDefault), vocabularyDecks.kind, vocabularyDecks.name),
+      this.db
+        .select({
+          deckId: vocabularyEntries.deckId,
+          totalCount: sql<number>`count(*)::int`,
+          dueCount: sql<number>`count(*) filter (where ${vocabularyEntries.nextReviewAt} <= ${now})::int`,
+        })
+        .from(vocabularyEntries)
+        .where(eq(vocabularyEntries.userId, userId))
+        .groupBy(vocabularyEntries.deckId),
+      this.db.selectDistinct({ sourceLang: vocabularyDecks.sourceLang }).from(vocabularyDecks).where(eq(vocabularyDecks.userId, userId)),
+    ]);
+
+    const countMap = new Map(counts.map((c) => [c.deckId, c]));
+    return {
+      decks: decks.map((d) => ({
+        ...d,
+        totalCount: countMap.get(d.id)?.totalCount ?? 0,
+        dueCount: countMap.get(d.id)?.dueCount ?? 0,
+      })),
+      languages: langRows.map((r) => r.sourceLang).sort(),
+    };
+  }
+
+  async createDeck(userId: number, dto: CreateDeckDto): Promise<VocabularyDeck> {
+    const [created] = await this.db
+      .insert(vocabularyDecks)
+      .values({
+        userId,
+        name: dto.name.trim(),
+        description: dto.description?.trim() || null,
+        kind: dto.kind ?? 'custom',
+        sourceLang: (dto.sourceLang ?? 'de').trim().toLowerCase(),
+        targetLang: (dto.targetLang ?? 'uk').trim().toLowerCase(),
+        isDefault: false,
+      })
+      .returning();
+    return created;
+  }
+
+  async updateDeck(userId: number, id: number, dto: UpdateDeckDto): Promise<VocabularyDeck> {
+    const [updated] = await this.db
+      .update(vocabularyDecks)
+      .set({
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.description !== undefined ? { description: dto.description.trim() || null } : {}),
+        ...(dto.kind !== undefined ? { kind: dto.kind } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(vocabularyDecks.id, id), eq(vocabularyDecks.userId, userId)))
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundException(`Deck ${id} not found`);
+    }
+    return updated;
+  }
+
+  async deleteDeck(userId: number, id: number): Promise<{ deleted: true }> {
+    const deleted = await this.db
+      .delete(vocabularyDecks)
+      .where(and(eq(vocabularyDecks.id, id), eq(vocabularyDecks.userId, userId), eq(vocabularyDecks.isDefault, false)))
+      .returning({ id: vocabularyDecks.id });
+
+    if (deleted.length === 0) {
+      throw new NotFoundException(`Deck ${id} not found or is default`);
+    }
+    return { deleted: true };
+  }
+
+  async importDeckEntries(userId: number, deckId: number, dto: ImportVocabularyDto): Promise<{ imported: number }> {
+    const [deck] = await this.db
+      .select()
+      .from(vocabularyDecks)
+      .where(and(eq(vocabularyDecks.id, deckId), eq(vocabularyDecks.userId, userId)))
+      .limit(1);
+
+    if (!deck) {
+      throw new NotFoundException(`Deck ${deckId} not found`);
+    }
+
+    const items = dto.items?.length ? dto.items : parseImportText(dto.rawText ?? '');
+    if (items.length === 0) {
+      throw new BadRequestException('No valid vocabulary entries found to import');
+    }
+
+    let imported = 0;
+    for (const item of items) {
+      const word = item.word.trim();
+      const translation = item.translation.trim();
+      if (!word || !translation) continue;
+
+      await this.db
+        .insert(vocabularyEntries)
+        .values({
+          userId,
+          deckId: deck.id,
+          word,
+          lemma: item.lemma?.trim() || null,
+          article: item.article?.trim().toLowerCase() || null,
+          plural: item.plural?.trim() || null,
+          translation,
+          grammarNote: item.grammarNote?.trim() || null,
+          context: item.context?.trim() || null,
+          sourceLang: deck.sourceLang,
+          targetLang: deck.targetLang,
+        })
+        .onConflictDoUpdate({
+          target: [vocabularyEntries.userId, vocabularyEntries.deckId, vocabularyEntries.word, vocabularyEntries.targetLang],
+          set: {
+            lemma: item.lemma?.trim() || null,
+            article: item.article?.trim().toLowerCase() || null,
+            plural: item.plural?.trim() || null,
+            translation,
+            grammarNote: item.grammarNote?.trim() || null,
+            context: item.context?.trim() || null,
+            updatedAt: new Date(),
+          },
+        });
+      imported++;
+    }
+
+    return { imported };
+  }
+
   async saveVocabulary(userId: number, dto: SaveVocabularyDto): Promise<VocabularyEntry> {
     const word = dto.word.trim();
     const targetLang = (dto.targetLang ?? 'uk').trim().toLowerCase();
     const sourceLang = (dto.sourceLang ?? 'de').trim().toLowerCase();
 
+    let deckId = dto.deckId;
+    if (deckId !== undefined) {
+      const [deck] = await this.db
+        .select({ id: vocabularyDecks.id })
+        .from(vocabularyDecks)
+        .where(and(eq(vocabularyDecks.id, deckId), eq(vocabularyDecks.userId, userId)))
+        .limit(1);
+      if (!deck) {
+        throw new NotFoundException(`Deck ${deckId} not found`);
+      }
+    } else {
+      const defaultDeck = await this.ensureDefaultDeck(userId, sourceLang, targetLang);
+      deckId = defaultDeck.id;
+    }
+
     const [entry] = await this.db
       .insert(vocabularyEntries)
       .values({
         userId,
+        deckId,
         bookId: dto.bookId ?? null,
         word,
         lemma: dto.lemma?.trim() || null,
@@ -105,7 +306,7 @@ export class LanguageService {
         targetLang,
       })
       .onConflictDoUpdate({
-        target: [vocabularyEntries.userId, vocabularyEntries.word, vocabularyEntries.targetLang],
+        target: [vocabularyEntries.userId, vocabularyEntries.deckId, vocabularyEntries.word, vocabularyEntries.targetLang],
         set: {
           bookId: dto.bookId ?? undefined,
           lemma: dto.lemma?.trim() || null,
@@ -128,6 +329,12 @@ export class LanguageService {
 
     if (query.dueOnly) {
       conditions.push(lte(vocabularyEntries.nextReviewAt, now));
+    }
+    if (query.deckId !== undefined) {
+      conditions.push(eq(vocabularyEntries.deckId, query.deckId));
+    }
+    if (query.sourceLang?.trim()) {
+      conditions.push(eq(vocabularyEntries.sourceLang, query.sourceLang.trim().toLowerCase()));
     }
     if (query.bookId !== undefined) {
       conditions.push(eq(vocabularyEntries.bookId, query.bookId));
@@ -255,4 +462,54 @@ function computeSm2(
     repetitions,
     nextReviewAt: new Date(now + intervalDays * DAY_MS),
   };
+}
+
+function parseImportText(rawText: string): ImportVocabularyItemDto[] {
+  const trimmed = rawText.trim();
+  if (!trimmed) return [];
+
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Array<Record<string, unknown>>;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((item) => typeof item.word === 'string' && typeof item.translation === 'string')
+          .map((item) => ({
+            word: String(item.word),
+            translation: String(item.translation),
+            article: typeof item.article === 'string' ? item.article : undefined,
+            lemma: typeof item.lemma === 'string' ? item.lemma : undefined,
+            plural: typeof item.plural === 'string' ? item.plural : undefined,
+            grammarNote: typeof item.grammarNote === 'string' ? item.grammarNote : undefined,
+            context: typeof item.context === 'string' ? item.context : undefined,
+          }));
+      }
+    } catch {
+      // Fall through to line-based parsing
+    }
+  }
+
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+
+  const result: ImportVocabularyItemDto[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const sep = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',';
+    const cols = line.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
+    if (cols.length < 2) continue;
+    if (i === 0 && cols[0].toLowerCase() === 'word' && cols[1].toLowerCase() === 'translation') continue;
+    result.push({
+      word: cols[0],
+      translation: cols[1],
+      article: cols[2] || undefined,
+      lemma: cols[3] || undefined,
+      plural: cols[4] || undefined,
+      grammarNote: cols[5] || undefined,
+      context: cols[6] || undefined,
+    });
+  }
+  return result;
 }

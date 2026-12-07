@@ -1,9 +1,16 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
 
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { TranslateDto } from './dto/translate.dto';
-import { ListVocabularyQueryDto, ReviewVocabularyDto, SaveVocabularyDto } from './dto/vocabulary.dto';
+import {
+  CreateDeckDto,
+  ImportVocabularyDto,
+  ListVocabularyQueryDto,
+  ReviewVocabularyDto,
+  SaveVocabularyDto,
+  UpdateDeckDto,
+} from './dto/vocabulary.dto';
 import { LanguageService } from './language.service';
 
 @Controller('language')
@@ -18,6 +25,31 @@ export class LanguageController {
   @Get('health')
   health() {
     return this.languageService.health();
+  }
+
+  @Get('decks')
+  listDecks(@CurrentUser() user: RequestUser, @Query('sourceLang') sourceLang?: string) {
+    return this.languageService.listDecks(user.id, sourceLang);
+  }
+
+  @Post('decks')
+  createDeck(@CurrentUser() user: RequestUser, @Body() dto: CreateDeckDto) {
+    return this.languageService.createDeck(user.id, dto);
+  }
+
+  @Patch('decks/:id')
+  updateDeck(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateDeckDto) {
+    return this.languageService.updateDeck(user.id, id, dto);
+  }
+
+  @Delete('decks/:id')
+  deleteDeck(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number) {
+    return this.languageService.deleteDeck(user.id, id);
+  }
+
+  @Post('decks/:id/import')
+  importDeckEntries(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ImportVocabularyDto) {
+    return this.languageService.importDeckEntries(user.id, id, dto);
   }
 
   @Post('vocabulary')

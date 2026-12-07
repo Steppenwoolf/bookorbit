@@ -31,9 +31,32 @@ export interface LanguageHealthResponse {
 
 export type SrsGrade = 'again' | 'hard' | 'good' | 'easy'
 
+export type DeckKind = 'custom' | 'thematic'
+
+export interface VocabularyDeck {
+  id: number
+  userId: number
+  name: string
+  description: string | null
+  kind: DeckKind
+  sourceLang: string
+  targetLang: string
+  isDefault: boolean
+  totalCount: number
+  dueCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface VocabularyDeckListResponse {
+  decks: VocabularyDeck[]
+  languages: string[]
+}
+
 export interface VocabularyEntry {
   id: number
   userId: number
+  deckId: number | null
   bookId: number | null
   word: string
   lemma: string | null
@@ -64,6 +87,7 @@ export interface SaveVocabularyRequest {
   sourceLang?: string
   targetLang?: string
   bookId?: number
+  deckId?: number
 }
 
 export interface VocabularyListResponse {

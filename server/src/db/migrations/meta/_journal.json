@@ -1282,6 +1282,13 @@
       "when": 1796678400000,
       "tag": "0182_add_vocabulary_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 183,
+      "version": "7",
+      "when": 1796764800000,
+      "tag": "0183_add_vocabulary_decks",
+      "breakpoints": true
     }
   ]
 }
