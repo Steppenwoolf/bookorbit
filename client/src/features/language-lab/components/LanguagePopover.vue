@@ -51,6 +51,7 @@ async function runTranslate(mode: TranslateMode = currentMode.value) {
   saveLanguagePrefs({ targetLang: activeTargetLang.value, mode })
   loading.value = true
   error.value = null
+  result.value = null
   try {
     result.value = await translateWithHub({
       text: trimmed,
