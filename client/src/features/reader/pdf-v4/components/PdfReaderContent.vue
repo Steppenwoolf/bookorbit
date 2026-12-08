@@ -97,7 +97,7 @@ onMounted(() => window.addEventListener('keydown', handleClipKeydown))
 onUnmounted(() => window.removeEventListener('keydown', handleClipKeydown))
 
 async function sendToStudioApi(payload: Record<string, unknown>) {
-  const res = await fetch(`/api/language/books/${props.fileId}/send-to-studio`, {
+  const res = await fetch(`/api/v1/language/books/${props.fileId}/send-to-studio`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
