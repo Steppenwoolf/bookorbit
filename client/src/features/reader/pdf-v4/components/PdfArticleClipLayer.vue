@@ -84,7 +84,14 @@ function onPointerUp(e: PointerEvent) {
     v-if="enabled || pageRegions.length > 0"
     ref="layerRef"
     class="absolute inset-0 z-40 size-full select-none"
-    :class="enabled ? 'cursor-crosshair touch-none pointer-events-auto' : 'pointer-events-none'"
+    :class="enabled ? 'touch-none pointer-events-auto' : 'pointer-events-none'"
+    :style="
+      enabled
+        ? {
+            cursor: `url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 2v20M2 12h20' stroke='%23ffffff' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M12 2v20M2 12h20' stroke='%23111827' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E&quot;) 12 12, crosshair`,
+          }
+        : undefined
+    "
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
