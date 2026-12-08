@@ -17,7 +17,12 @@ const emit = defineEmits<{
   addRegion: [payload: { page: number; rect: [number, number, number, number] }]
 }>()
 
-const page = usePage()
+let page: ReturnType<typeof usePage>
+try {
+  page = usePage()
+} catch {
+  page = computed(() => ({ pageIndex: 0 })) as unknown as ReturnType<typeof usePage>
+}
 const layerRef = ref<HTMLElement | null>(null)
 const dragStart = ref<{ x: number; y: number } | null>(null)
 const dragCurrent = ref<{ x: number; y: number } | null>(null)
