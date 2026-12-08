@@ -7,11 +7,19 @@ import { Scrollbar, Stage } from '@embedpdf/vue/stage'
 import type { AnnotationItem } from '@bookorbit/types'
 import PdfExternalLink from './PdfExternalLink.vue'
 import PdfHighlightLayer from './PdfHighlightLayer.vue'
+import PdfArticleClipLayer, { type ClipRegionView } from './PdfArticleClipLayer.vue'
 import { safeExternalPdfUrl } from '../pdf-viewer-utils'
 
-defineProps<{ annotations: AnnotationItem[] }>()
+defineProps<{
+  annotations: AnnotationItem[]
+  clipMode?: boolean
+  clipRegions?: ClipRegionView[]
+}>()
 
-const emit = defineEmits<{ externalLink: [url: URL] }>()
+const emit = defineEmits<{
+  externalLink: [url: URL]
+  addClipRegion: [payload: { page: number; rect: [number, number, number, number] }]
+}>()
 
 defineSlots<{ overlay?(): unknown }>()
 
@@ -41,6 +49,7 @@ function handleExternalLink(url: URL) {
           <component :is="native" v-else />
         </template>
       </LinkLayer>
+      <PdfArticleClipLayer :enabled="Boolean(clipMode)" :regions="clipRegions ?? []" @add-region="emit('addClipRegion', $event)" />
     </template>
     <template #overlay>
       <Scrollbar axis="y" class="my-1.5 rounded-full" />

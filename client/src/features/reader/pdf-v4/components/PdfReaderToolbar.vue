@@ -13,6 +13,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Scissors,
   Settings,
 } from '@lucide/vue'
 import { useId } from 'vue'
@@ -34,6 +35,7 @@ const props = defineProps<{
   fullscreenSupported: boolean
   headerPinned: boolean
   peekMode?: boolean
+  clipMode?: boolean
 }>()
 
 const { t } = useI18n()
@@ -51,6 +53,7 @@ const emit = defineEmits<{
   selectTool: []
   toggleFullscreen: []
   toggleHeaderPin: []
+  toggleClip: []
   'update:settingsOpen': [open: boolean]
   startReading: []
 }>()
@@ -245,6 +248,20 @@ function handleStartReading() {
           </button>
         </TooltipTrigger>
         <TooltipContent>{{ t('reader.pdf.toolbar.selectText') }}</TooltipContent>
+      </Tooltip>
+
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <button
+            class="viewer-btn"
+            :class="props.clipMode ? '!bg-indigo-600 !text-white' : ''"
+            aria-label="Вирізка статей у Студію"
+            @click="emit('toggleClip')"
+          >
+            <Scissors :size="17" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>Вирізка статей у Студію</TooltipContent>
       </Tooltip>
 
       <Tooltip v-if="props.fullscreenSupported">

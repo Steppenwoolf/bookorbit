@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { BadGatewayException, BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, desc, eq, ilike, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -43,6 +45,92 @@ export class LanguageService {
   private get gatewayUrl(): string {
     const raw = process.env.TRANSLATION_GATEWAY_URL?.trim();
     return (raw && raw.length > 0 ? raw : 'http://192.168.88.198:8086').replace(/\/+$/, '');
+  }
+
+  private get studioUrl(): string {
+    const raw = process.env.TRANSLATION_STUDIO_URL?.trim();
+    return (raw && raw.length > 0 ? raw : 'http://192.168.88.198:8100').replace(/\/+$/, '');
+  }
+
+  private get studioHeaders(): Record<string, string> {
+    const token = process.env.STUDIO_INTERNAL_TOKEN?.trim();
+    return token ? { 'X-Internal-Token': token } : {};
+  }
+
+  async sendToStudio(fileId: number, body: Record<string, unknown>) {
+    const [row] = await this.db
+      .select({
+        fileId: schema.bookFiles.id,
+        absolutePath: schema.bookFiles.absolutePath,
+      })
+      .from(schema.bookFiles)
+      .where(eq(schema.bookFiles.id, fileId))
+      .limit(1);
+
+    if (!row) {
+      throw new NotFoundException(`Book file #${fileId} not found`);
+    }
+
+    const externalRef = `bookorbit:${fileId}`;
+    const fallbackTitle = basename(row.absolutePath, '.pdf') || `BookOrbit #${fileId}`;
+    const issueTitle = typeof body.issueTitle === 'string' && body.issueTitle.trim() ? body.issueTitle.trim() : fallbackTitle;
+    const basePayload = {
+      external_ref: externalRef,
+      issue_title: issueTitle,
+      source_lang: typeof body.sourceLang === 'string' ? body.sourceLang : 'de',
+      target_lang: typeof body.targetLang === 'string' ? body.targetLang : 'uk',
+      genre: typeof body.genre === 'string' ? body.genre : 'journalism',
+      separate_project: Boolean(body.separateProject),
+      auto_start: Boolean(body.autoStart),
+    };
+
+    if (typeof body.text === 'string' && body.text.trim().length > 0) {
+      const res = await fetch(`${this.studioUrl}/api/internal/text-clips`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(30_000),
+        headers: { 'Content-Type': 'application/json', ...this.studioHeaders },
+        body: JSON.stringify({ ...basePayload, text: body.text, title: body.title }),
+      });
+      if (!res.ok) {
+        throw new BadGatewayException(`Translation Studio HTTP ${res.status}: ${await res.text().catch(() => '')}`);
+      }
+      return res.json();
+    }
+
+    const articles = Array.isArray(body.articles) ? body.articles : [];
+    if (articles.length === 0) {
+      throw new BadRequestException('Either text or articles must be provided');
+    }
+
+    const sendClips = () =>
+      fetch(`${this.studioUrl}/api/internal/pdf-clips`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(60_000),
+        headers: { 'Content-Type': 'application/json', ...this.studioHeaders },
+        body: JSON.stringify({ ...basePayload, articles }),
+      });
+
+    let res = await sendClips();
+    if (res.status === 409) {
+      const pdfBytes = await readFile(row.absolutePath);
+      const form = new FormData();
+      form.append('file', new Blob([pdfBytes], { type: 'application/pdf' }), `${fileId}.pdf`);
+      const upRes = await fetch(`${this.studioUrl}/api/internal/projects/${encodeURIComponent(externalRef)}/source-pdf`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(120_000),
+        headers: this.studioHeaders,
+        body: form,
+      });
+      if (!upRes.ok) {
+        throw new BadGatewayException(`Translation Studio PDF upload HTTP ${upRes.status}: ${await upRes.text().catch(() => '')}`);
+      }
+      res = await sendClips();
+    }
+
+    if (!res.ok) {
+      throw new BadGatewayException(`Translation Studio HTTP ${res.status}: ${await res.text().catch(() => '')}`);
+    }
+    return res.json();
   }
 
   async translate(dto: TranslateDto): Promise<GatewayTranslateResponse> {

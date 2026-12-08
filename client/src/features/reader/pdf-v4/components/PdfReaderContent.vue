@@ -21,6 +21,7 @@ import { usePdfInteractionMode } from '../composables/usePdfInteractionMode'
 import { usePdfSidebarLayout, type PdfSidebarTab } from '../composables/usePdfSidebarLayout'
 import NoteDialog from '../../shared/components/NoteDialog.vue'
 import PdfSelectionPopup from './PdfSelectionPopup.vue'
+import type { ClipRegionView } from './PdfArticleClipLayer.vue'
 import LanguagePopover from '@/features/language-lab/components/LanguagePopover.vue'
 import ParallelTranslationDrawer from '@/features/language-lab/components/ParallelTranslationDrawer.vue'
 import type { LanguageTranslateResponse } from '@/features/language-lab/types'
@@ -56,6 +57,86 @@ function handleTranslateSelection() {
   translationText.value = text
   showLanguagePopover.value = true
   highlights.dismissPopup?.()
+}
+
+const clipMode = ref(false)
+const clipArticles = ref<Array<{ title?: string; regions: Array<{ page: number; rect: [number, number, number, number] }> }>>([])
+const activeArticleIdx = ref<number | null>(null)
+const clipSeparateProject = ref(false)
+const clipAutoStart = ref(true)
+const clipSending = ref(false)
+const studioNotice = ref<{ text: string; projectId?: number } | null>(null)
+
+const flatClipRegions = computed<ClipRegionView[]>(() =>
+  clipArticles.value.flatMap((art, articleIdx) => art.regions.map((r) => ({ articleIdx, page: r.page, rect: r.rect }))),
+)
+
+function handleAddClipRegion(payload: { page: number; rect: [number, number, number, number] }) {
+  const target = activeArticleIdx.value !== null ? clipArticles.value[activeArticleIdx.value] : undefined
+  if (target) {
+    target.regions.push(payload)
+    activeArticleIdx.value = null
+  } else {
+    clipArticles.value.push({ regions: [payload] })
+  }
+}
+
+function removeClipArticle(idx: number) {
+  clipArticles.value.splice(idx, 1)
+  if (activeArticleIdx.value === idx) activeArticleIdx.value = null
+  else if (activeArticleIdx.value !== null && activeArticleIdx.value > idx) activeArticleIdx.value -= 1
+}
+
+function handleClipKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && clipMode.value) {
+    clipMode.value = false
+    activeArticleIdx.value = null
+  }
+}
+onMounted(() => window.addEventListener('keydown', handleClipKeydown))
+onUnmounted(() => window.removeEventListener('keydown', handleClipKeydown))
+
+async function sendToStudioApi(payload: Record<string, unknown>) {
+  const res = await fetch(`/api/language/books/${props.fileId}/send-to-studio`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error(await res.text().catch(() => `HTTP ${res.status}`))
+  return res.json() as Promise<{ ok: boolean; project_id?: number }>
+}
+
+async function handleSendSelectionToStudio() {
+  const text = highlights.selectedText.value.trim()
+  if (!text) return
+  try {
+    const data = await sendToStudioApi({ text, autoStart: true })
+    studioNotice.value = { text: 'Фрагмент відправлено в Translation Studio', projectId: data.project_id }
+    setTimeout(() => (studioNotice.value = null), 6000)
+  } catch (err) {
+    studioNotice.value = { text: `Помилка відправки: ${String(err)}` }
+  }
+}
+
+async function handleSendClippedArticles() {
+  if (clipArticles.value.length === 0 || clipSending.value) return
+  clipSending.value = true
+  try {
+    const data = await sendToStudioApi({
+      articles: clipArticles.value,
+      separateProject: clipSeparateProject.value,
+      autoStart: clipAutoStart.value,
+    })
+    clipArticles.value = []
+    clipMode.value = false
+    activeArticleIdx.value = null
+    studioNotice.value = { text: 'Статті відправлено в Translation Studio', projectId: data.project_id }
+    setTimeout(() => (studioNotice.value = null), 8000)
+  } catch (err) {
+    studioNotice.value = { text: `Помилка відправки: ${String(err)}` }
+  } finally {
+    clipSending.value = false
+  }
 }
 
 function handleOpenParallel(payload: { text: string; result: LanguageTranslateResponse | null }) {
@@ -438,6 +519,8 @@ onUnmounted(() => {
       :fullscreen-supported="isFullscreenSupported"
       :header-pinned="headerPinned"
       :peek-mode="props.peekMode"
+      :clip-mode="clipMode"
+      @toggle-clip="clipMode = !clipMode"
       @back="handleBack"
       @previous-page="handlePreviousPage"
       @next-page="handleNextPage"
@@ -543,7 +626,14 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
-          <PdfDocumentViewport v-else :annotations="highlights.annotations.value" @external-link="handleExternalLink">
+          <PdfDocumentViewport
+            v-else
+            :annotations="highlights.annotations.value"
+            :clip-mode="clipMode"
+            :clip-regions="flatClipRegions"
+            @add-clip-region="handleAddClipRegion"
+            @external-link="handleExternalLink"
+          >
             <template #overlay>
               <SelectionMenu placement="top" :gap="8">
                 <PdfSelectionPopup
@@ -554,6 +644,7 @@ onUnmounted(() => {
                   @highlight="handleHighlightAction"
                   @note="handleHighlightNote"
                   @translate="handleTranslateSelection"
+                  @send-to-studio="handleSendSelectionToStudio"
                   @delete-annotation="handleDeleteHighlight"
                   @dismiss="handleHighlightDismiss"
                 />
@@ -562,6 +653,56 @@ onUnmounted(() => {
           </PdfDocumentViewport>
         </DocumentGate>
       </div>
+    </div>
+
+    <div
+      v-if="clipMode || clipArticles.length > 0"
+      class="fixed bottom-4 left-1/2 z-[65] flex w-[min(94vw,680px)] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 text-xs text-card-foreground shadow-2xl backdrop-blur"
+    >
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="font-semibold text-indigo-400">✂️ Вирізка:</span>
+        <span v-if="clipArticles.length === 0" class="text-muted-foreground">Протягніть рамку над статтею</span>
+        <div v-for="(art, idx) in clipArticles" :key="idx" class="flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5">
+          <span>#{{ idx + 1 }} ({{ art.regions.length }})</span>
+          <button
+            class="text-[10px] text-indigo-400 hover:underline"
+            :class="activeArticleIdx === idx ? 'font-bold underline' : ''"
+            @click="activeArticleIdx = activeArticleIdx === idx ? null : idx"
+          >
+            +фрагм.
+          </button>
+          <button class="text-muted-foreground hover:text-destructive" @click="removeClipArticle(idx)">✕</button>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <label class="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <input v-model="clipSeparateProject" type="checkbox" /> Окремий проєкт
+        </label>
+        <label class="flex items-center gap-1 text-[11px] text-muted-foreground"> <input v-model="clipAutoStart" type="checkbox" /> Автостарт </label>
+        <button
+          :disabled="clipArticles.length === 0 || clipSending"
+          class="rounded-lg bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+          @click="handleSendClippedArticles"
+        >
+          {{ clipSending ? '⏳...' : 'У Студію' }}
+        </button>
+      </div>
+    </div>
+
+    <div
+      v-if="studioNotice"
+      class="fixed bottom-20 right-4 z-[70] rounded-xl border border-border bg-card px-4 py-2.5 text-xs text-card-foreground shadow-xl"
+    >
+      <span>{{ studioNotice.text }}</span>
+      <a
+        v-if="studioNotice.projectId"
+        :href="`http://translate.home/#project=${studioNotice.projectId}`"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="ml-2 font-semibold text-indigo-400 underline"
+      >
+        Відкрити →
+      </a>
     </div>
 
     <div v-if="pendingExternalUrl" class="fixed inset-0 z-[70] flex items-center justify-center bg-scrim p-4">

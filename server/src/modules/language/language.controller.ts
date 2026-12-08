@@ -71,4 +71,9 @@ export class LanguageController {
   deleteVocabulary(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number) {
     return this.languageService.deleteVocabulary(user.id, id);
   }
+
+  @Post('books/:fileId/send-to-studio')
+  sendToStudio(@Param('fileId', ParseIntPipe) fileId: number, @Body() body: Record<string, unknown>) {
+    return this.languageService.sendToStudio(fileId, body);
+  }
 }
