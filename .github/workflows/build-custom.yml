@@ -1,6 +1,9 @@
 name: Build Custom BookOrbit Image
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
