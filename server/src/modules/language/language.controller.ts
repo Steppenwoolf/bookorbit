@@ -9,7 +9,10 @@ import {
   ListVocabularyQueryDto,
   ReviewVocabularyDto,
   SaveVocabularyDto,
+  StudyQueueQueryDto,
+  UndoReviewQueryDto,
   UpdateDeckDto,
+  UpdateVocabularySettingsDto,
 } from './dto/vocabulary.dto';
 import { LanguageService } from './language.service';
 
@@ -55,6 +58,26 @@ export class LanguageController {
   @Post('vocabulary')
   saveVocabulary(@CurrentUser() user: RequestUser, @Body() dto: SaveVocabularyDto) {
     return this.languageService.saveVocabulary(user.id, dto);
+  }
+
+  @Get('vocabulary/study-queue')
+  getStudyQueue(@CurrentUser() user: RequestUser, @Query() query: StudyQueueQueryDto) {
+    return this.languageService.getStudyQueue(user.id, query);
+  }
+
+  @Get('vocabulary/settings')
+  getVocabularySettings(@CurrentUser() user: RequestUser) {
+    return this.languageService.getVocabularySettings(user.id);
+  }
+
+  @Patch('vocabulary/settings')
+  updateVocabularySettings(@CurrentUser() user: RequestUser, @Body() dto: UpdateVocabularySettingsDto) {
+    return this.languageService.updateVocabularySettings(user.id, dto);
+  }
+
+  @Post('vocabulary/reviews/:logId/undo')
+  undoReview(@CurrentUser() user: RequestUser, @Param('logId', ParseIntPipe) logId: number, @Query() query: UndoReviewQueryDto) {
+    return this.languageService.undoReview(user.id, logId, query);
   }
 
   @Get('vocabulary')

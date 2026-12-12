@@ -128,16 +128,107 @@ export async function listVocabularyEntries(params?: {
   return (await response.json()) as VocabularyListResponse
 }
 
-export async function reviewVocabularyEntry(id: number, grade: SrsGrade): Promise<VocabularyEntry> {
+export type VocabularyCardState = 'new' | 'learning' | 'review' | 'relearning'
+
+export interface StudyQueueCounts {
+  learning: number
+  review: number
+  newRemaining: number
+  doneToday: number
+}
+
+export interface VocabularySettings {
+  userId: number
+  newCardsPerDay: number
+  maxReviewsPerDay: number
+  learningStepsMinutes: number[]
+  relearningStepsMinutes: number[]
+  learnAheadMinutes: number
+  dayRolloverHour: number
+  timezone: string
+}
+
+export interface StudyQueueResponse {
+  items: VocabularyEntry[]
+  counts: StudyQueueCounts
+  settings: VocabularySettings
+  intervalPreviews: Record<SrsGrade, string> | null
+}
+
+export interface ReviewResponse extends StudyQueueResponse {
+  entry: VocabularyEntry
+  reviewLogId: number
+  idempotentReplay: boolean
+}
+
+export async function getStudyQueue(params?: {
+  deckId?: number
+  sourceLang?: string
+  bookId?: number
+  limit?: number
+  extraNew?: number
+}): Promise<StudyQueueResponse> {
+  const qs = new URLSearchParams()
+  if (params?.deckId !== undefined) qs.set('deckId', String(params.deckId))
+  if (params?.sourceLang?.trim()) qs.set('sourceLang', params.sourceLang.trim())
+  if (params?.bookId !== undefined) qs.set('bookId', String(params.bookId))
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit))
+  if (params?.extraNew !== undefined) qs.set('extraNew', String(params.extraNew))
+
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  const response = await api(`/api/v1/language/vocabulary/study-queue${suffix}`)
+  if (!response.ok) {
+    throw new Error(`Failed to load study queue (${response.status})`)
+  }
+  return (await response.json()) as StudyQueueResponse
+}
+
+export async function reviewVocabularyEntry(
+  id: number,
+  payload:
+    | SrsGrade
+    | {
+        grade: SrsGrade
+        clientReviewId?: string
+        expectedVersion?: number
+        durationMs?: number
+        deckId?: number
+        sourceLang?: string
+        bookId?: number
+        extraNew?: number
+      },
+): Promise<ReviewResponse> {
+  const body = typeof payload === 'string' ? { grade: payload } : payload
   const response = await api(`/api/v1/language/vocabulary/${id}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ grade }),
+    body: JSON.stringify(body),
   })
   if (!response.ok) {
-    throw new Error(`Failed to review vocabulary (${response.status})`)
+    const err = new Error(`Failed to review vocabulary (${response.status})`) as Error & { status?: number }
+    err.status = response.status
+    throw err
   }
-  return (await response.json()) as VocabularyEntry
+  return (await response.json()) as ReviewResponse
+}
+
+export async function undoVocabularyReview(
+  logId: number,
+  params?: { deckId?: number; sourceLang?: string; bookId?: number; extraNew?: number },
+): Promise<{ entry: VocabularyEntry } & StudyQueueResponse> {
+  const qs = new URLSearchParams()
+  if (params?.deckId !== undefined) qs.set('deckId', String(params.deckId))
+  if (params?.sourceLang?.trim()) qs.set('sourceLang', params.sourceLang.trim())
+  if (params?.bookId !== undefined) qs.set('bookId', String(params.bookId))
+  if (params?.extraNew !== undefined) qs.set('extraNew', String(params.extraNew))
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  const response = await api(`/api/v1/language/vocabulary/reviews/${logId}/undo${suffix}`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to undo review (${response.status})`)
+  }
+  return (await response.json()) as { entry: VocabularyEntry } & StudyQueueResponse
 }
 
 export async function deleteVocabularyEntry(id: number): Promise<void> {

@@ -5,10 +5,14 @@ import {
   createVocabularyDeck,
   deleteVocabularyDeck,
   deleteVocabularyEntry,
+  getStudyQueue,
   importVocabularyDeck,
   listVocabularyDecks,
   listVocabularyEntries,
   reviewVocabularyEntry,
+  undoVocabularyReview,
+  type StudyQueueCounts,
+  type VocabularySettings,
 } from '../api/languageApi'
 import type { DeckKind, SrsGrade, VocabularyDeck, VocabularyEntry } from '../types'
 
@@ -31,6 +35,13 @@ const searchQuery = ref('')
 const dueOnly = ref(false)
 
 const dueQueue = ref<VocabularyEntry[]>([])
+const studyCounts = ref<StudyQueueCounts | null>(null)
+const studySettings = ref<VocabularySettings | null>(null)
+const intervalPreviews = ref<Record<SrsGrade, string> | null>(null)
+const extraNew = ref(0)
+const undoStack = ref<Array<{ logId: number; entryId: number }>>([])
+const undoing = ref(false)
+const cardShownAt = ref(Date.now())
 const revealed = ref(false)
 const grading = ref(false)
 
@@ -88,20 +99,23 @@ async function loadList() {
   }
 }
 
-async function loadDueQueue() {
-  loading.value = true
+async function loadDueQueue(silent = false) {
+  if (!silent) loading.value = true
   error.value = null
   revealed.value = false
   try {
-    const res = await listVocabularyEntries({
-      dueOnly: false,
+    const res = await getStudyQueue({
       deckId: selectedDeckId.value === 'all' ? undefined : selectedDeckId.value,
       sourceLang: selectedLang.value === 'all' ? undefined : selectedLang.value,
-      limit: 200,
+      limit: 50,
+      extraNew: extraNew.value,
     })
     dueQueue.value = res.items
-    dueCount.value = res.dueCount
-    total.value = Math.max(total.value, res.total)
+    studyCounts.value = res.counts
+    studySettings.value = res.settings
+    intervalPreviews.value = res.intervalPreviews
+    dueCount.value = res.counts.learning + res.counts.review + res.counts.newRemaining
+    cardShownAt.value = Date.now()
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Помилка завантаження карток'
   } finally {
@@ -190,29 +204,88 @@ async function handleImportSubmit() {
 
 async function handleGrade(grade: SrsGrade) {
   const card = currentCard.value
-  if (!card || grading.value) return
+  if (!card || grading.value || undoing.value) return
   grading.value = true
+  error.value = null
+  const clientReviewId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : undefined
+  const durationMs = Math.min(3_600_000, Math.max(0, Date.now() - cardShownAt.value))
+  const scope = {
+    deckId: selectedDeckId.value === 'all' ? undefined : selectedDeckId.value,
+    sourceLang: selectedLang.value === 'all' ? undefined : selectedLang.value,
+    extraNew: extraNew.value,
+  }
   try {
-    await reviewVocabularyEntry(card.id, grade)
-    const rest = dueQueue.value.slice(1)
-    if (grade === 'again') {
-      const idx = Math.min(3, rest.length)
-      rest.splice(idx, 0, card)
-    } else if (grade === 'hard') {
-      const idx = Math.min(10, rest.length)
-      rest.splice(idx, 0, card)
-    } else {
-      rest.push(card)
+    const res = await reviewVocabularyEntry(card.id, {
+      grade,
+      clientReviewId,
+      expectedVersion: (card as VocabularyEntry & { version?: number }).version,
+      durationMs,
+      ...scope,
+    })
+    const rest = dueQueue.value.slice(1).filter((c) => c.id !== card.id)
+    const learnAheadMs = (studySettings.value?.learnAheadMinutes ?? 20) * 60_000
+    const entryState = (res.entry as VocabularyEntry & { state?: string }).state
+    const isShortStep = entryState === 'learning' || entryState === 'relearning'
+    const nextMs = res.entry.nextReviewAt ? new Date(res.entry.nextReviewAt).getTime() : Infinity
+    if (isShortStep && nextMs <= Date.now() + learnAheadMs) {
+      const insertAt = grade === 'again' ? Math.min(2, rest.length) : Math.min(6, rest.length)
+      rest.splice(insertAt, 0, res.entry)
     }
     dueQueue.value = rest
-    dueCount.value = Math.max(0, dueCount.value - (grade === 'again' || grade === 'hard' ? 0 : 1))
+    studyCounts.value = res.counts
+    intervalPreviews.value = res.intervalPreviews
+    dueCount.value = res.counts.learning + res.counts.review + res.counts.newRemaining
+    if (!res.idempotentReplay && res.reviewLogId) {
+      undoStack.value.push({ logId: res.reviewLogId, entryId: card.id })
+      if (undoStack.value.length > 20) undoStack.value.shift()
+    }
     revealed.value = false
+    cardShownAt.value = Date.now()
+    if (dueQueue.value.length === 0 && dueCount.value > 0) {
+      await loadDueQueue(true)
+    }
     void loadDecks()
   } catch (err) {
+    if ((err as Error & { status?: number })?.status === 409) {
+      await loadDueQueue(true)
+      return
+    }
     error.value = err instanceof Error ? err.message : 'Не вдалося зберегти оцінку'
   } finally {
     grading.value = false
   }
+}
+
+async function handleUndo() {
+  const last = undoStack.value[undoStack.value.length - 1]
+  if (!last || undoing.value || grading.value) return
+  undoing.value = true
+  error.value = null
+  try {
+    const res = await undoVocabularyReview(last.logId, {
+      deckId: selectedDeckId.value === 'all' ? undefined : selectedDeckId.value,
+      sourceLang: selectedLang.value === 'all' ? undefined : selectedLang.value,
+      extraNew: extraNew.value,
+    })
+    undoStack.value.pop()
+    dueQueue.value = [res.entry, ...dueQueue.value.filter((c) => c.id !== res.entry.id)]
+    studyCounts.value = res.counts
+    intervalPreviews.value = res.intervalPreviews
+    dueCount.value = res.counts.learning + res.counts.review + res.counts.newRemaining
+    revealed.value = false
+    cardShownAt.value = Date.now()
+  } catch (err) {
+    undoStack.value.pop()
+    await loadDueQueue(true)
+    error.value = err instanceof Error ? err.message : 'Не вдалося скасувати оцінку'
+  } finally {
+    undoing.value = false
+  }
+}
+
+async function handleLoadExtraNew() {
+  extraNew.value += 10
+  await loadDueQueue()
 }
 
 async function handleDeleteEntry(id: number) {
@@ -411,12 +484,30 @@ onMounted(async () => {
         <CheckCircle2 :size="36" class="text-green-500" />
         <div class="text-base font-semibold text-foreground">На сьогодні все повторено</div>
         <p class="max-w-md text-xs text-muted-foreground">Виділяйте слова під час читання або імпортуйте тематичний словник через кнопку «Імпорт».</p>
+        <button
+          type="button"
+          class="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:opacity-90"
+          @click="handleLoadExtraNew"
+        >
+          +10 нових слів
+        </button>
       </div>
 
       <div v-else class="mx-auto flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-sm">
         <div class="flex items-center justify-between text-xs text-muted-foreground">
           <span>Карток у черзі: {{ dueQueue.length }}</span>
-          <span class="uppercase">{{ currentCard.sourceLang }} → {{ currentCard.targetLang }}</span>
+          <div class="flex items-center gap-3">
+            <button
+              v-if="undoStack.length > 0"
+              type="button"
+              :disabled="undoing"
+              class="rounded-md border border-border px-2 py-0.5 text-[11px] font-medium hover:bg-muted disabled:opacity-60"
+              @click="handleUndo"
+            >
+              ↶ Скасувати
+            </button>
+            <span class="uppercase">{{ currentCard.sourceLang }} → {{ currentCard.targetLang }}</span>
+          </div>
         </div>
 
         <div class="space-y-3 py-4 text-center">

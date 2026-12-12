@@ -1,12 +1,30 @@
 import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { BadGatewayException, BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { and, desc, eq, ilike, lte, or, sql, type SQL } from 'drizzle-orm';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { vocabularyDecks, vocabularyEntries, type VocabularyDeck, type VocabularyEntry } from '../../db/schema/language';
+import {
+  vocabularyDecks,
+  vocabularyEntries,
+  vocabularyReviewLogs,
+  vocabularySettings,
+  type VocabularyCardState,
+  type VocabularyDeck,
+  type VocabularyEntry,
+  type VocabularySettings,
+} from '../../db/schema/language';
 import { TranslateDto } from './dto/translate.dto';
 import type {
   CreateDeckDto,
@@ -16,7 +34,10 @@ import type {
   ReviewVocabularyDto,
   SaveVocabularyDto,
   SrsGrade,
+  StudyQueueQueryDto,
+  UndoReviewQueryDto,
   UpdateDeckDto,
+  UpdateVocabularySettingsDto,
 } from './dto/vocabulary.dto';
 
 export interface GatewayTranslateResponse {
@@ -330,6 +351,7 @@ export class LanguageService {
           userId,
           deckId: deck.id,
           word,
+          normalizedWord: normalizeWord(word),
           lemma: item.lemma?.trim() || null,
           article: item.article?.trim().toLowerCase() || null,
           plural: item.plural?.trim() || null,
@@ -340,7 +362,7 @@ export class LanguageService {
           targetLang: deck.targetLang,
         })
         .onConflictDoUpdate({
-          target: [vocabularyEntries.userId, vocabularyEntries.deckId, vocabularyEntries.word, vocabularyEntries.targetLang],
+          target: [vocabularyEntries.userId, vocabularyEntries.deckId, vocabularyEntries.normalizedWord, vocabularyEntries.targetLang],
           set: {
             lemma: item.lemma?.trim() || null,
             article: item.article?.trim().toLowerCase() || null,
@@ -384,6 +406,7 @@ export class LanguageService {
         deckId,
         bookId: dto.bookId ?? null,
         word,
+        normalizedWord: normalizeWord(word),
         lemma: dto.lemma?.trim() || null,
         article: dto.article?.trim().toLowerCase() || null,
         plural: dto.plural?.trim() || null,
@@ -394,7 +417,7 @@ export class LanguageService {
         targetLang,
       })
       .onConflictDoUpdate({
-        target: [vocabularyEntries.userId, vocabularyEntries.deckId, vocabularyEntries.word, vocabularyEntries.targetLang],
+        target: [vocabularyEntries.userId, vocabularyEntries.deckId, vocabularyEntries.normalizedWord, vocabularyEntries.targetLang],
         set: {
           bookId: dto.bookId ?? undefined,
           lemma: dto.lemma?.trim() || null,
@@ -413,28 +436,36 @@ export class LanguageService {
 
   async listVocabulary(userId: number, query: ListVocabularyQueryDto): Promise<{ items: VocabularyEntry[]; total: number; dueCount: number }> {
     const now = new Date();
-    const conditions: SQL[] = [eq(vocabularyEntries.userId, userId)];
-
-    if (query.dueOnly) {
-      conditions.push(lte(vocabularyEntries.nextReviewAt, now));
+    const baseConditions: SQL[] = [eq(vocabularyEntries.userId, userId)];
+    if (!query.includeSuspended) {
+      baseConditions.push(eq(vocabularyEntries.isSuspended, false));
     }
     if (query.deckId !== undefined) {
-      conditions.push(eq(vocabularyEntries.deckId, query.deckId));
+      baseConditions.push(eq(vocabularyEntries.deckId, query.deckId));
     }
     if (query.sourceLang?.trim()) {
-      conditions.push(eq(vocabularyEntries.sourceLang, query.sourceLang.trim().toLowerCase()));
+      baseConditions.push(eq(vocabularyEntries.sourceLang, query.sourceLang.trim().toLowerCase()));
     }
     if (query.bookId !== undefined) {
-      conditions.push(eq(vocabularyEntries.bookId, query.bookId));
+      baseConditions.push(eq(vocabularyEntries.bookId, query.bookId));
+    }
+
+    const listConditions: SQL[] = [...baseConditions];
+    if (query.state) {
+      listConditions.push(eq(vocabularyEntries.state, query.state));
+    }
+    if (query.dueOnly) {
+      listConditions.push(lte(vocabularyEntries.nextReviewAt, now));
     }
     if (query.search?.trim()) {
       const pattern = `%${query.search.trim()}%`;
-      conditions.push(
+      listConditions.push(
         or(ilike(vocabularyEntries.word, pattern), ilike(vocabularyEntries.lemma, pattern), ilike(vocabularyEntries.translation, pattern))!,
       );
     }
 
-    const whereClause = and(...conditions);
+    const whereClause = and(...listConditions);
+    const dueWhereClause = and(...baseConditions, lte(vocabularyEntries.nextReviewAt, now));
     const limit = query.limit ?? 50;
     const offset = query.offset ?? 0;
 
@@ -443,7 +474,7 @@ export class LanguageService {
         .select()
         .from(vocabularyEntries)
         .where(whereClause)
-        .orderBy(query.dueOnly ? vocabularyEntries.nextReviewAt : desc(vocabularyEntries.createdAt))
+        .orderBy(query.dueOnly ? asc(vocabularyEntries.nextReviewAt) : desc(vocabularyEntries.createdAt))
         .limit(limit)
         .offset(offset),
       this.db
@@ -453,7 +484,7 @@ export class LanguageService {
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(vocabularyEntries)
-        .where(and(eq(vocabularyEntries.userId, userId), lte(vocabularyEntries.nextReviewAt, now))),
+        .where(dueWhereClause),
     ]);
 
     return {
@@ -463,38 +494,257 @@ export class LanguageService {
     };
   }
 
-  async reviewVocabulary(userId: number, id: number, dto: ReviewVocabularyDto): Promise<VocabularyEntry> {
-    const [existing] = await this.db
-      .select()
-      .from(vocabularyEntries)
-      .where(and(eq(vocabularyEntries.id, id), eq(vocabularyEntries.userId, userId)))
-      .limit(1);
+  async getVocabularySettings(userId: number): Promise<VocabularySettings> {
+    const [existing] = await this.db.select().from(vocabularySettings).where(eq(vocabularySettings.userId, userId)).limit(1);
 
-    if (!existing) {
-      throw new NotFoundException(`Vocabulary entry ${id} not found`);
-    }
+    if (existing) return existing;
 
-    const { easeFactor, intervalDays, repetitions, nextReviewAt } = computeSm2(
-      existing.easeFactor,
-      existing.intervalDays,
-      existing.repetitions,
-      dto.grade,
-    );
+    const [created] = await this.db.insert(vocabularySettings).values({ userId }).onConflictDoNothing().returning();
 
+    if (created) return created;
+
+    const [reloaded] = await this.db.select().from(vocabularySettings).where(eq(vocabularySettings.userId, userId)).limit(1);
+    return reloaded;
+  }
+
+  async updateVocabularySettings(userId: number, dto: UpdateVocabularySettingsDto): Promise<VocabularySettings> {
+    await this.getVocabularySettings(userId);
     const [updated] = await this.db
-      .update(vocabularyEntries)
+      .update(vocabularySettings)
       .set({
-        easeFactor,
-        intervalDays,
-        repetitions,
-        nextReviewAt,
-        lastReviewedAt: new Date(),
+        ...(dto.newCardsPerDay !== undefined ? { newCardsPerDay: dto.newCardsPerDay } : {}),
+        ...(dto.maxReviewsPerDay !== undefined ? { maxReviewsPerDay: dto.maxReviewsPerDay } : {}),
+        ...(dto.learningStepsMinutes !== undefined ? { learningStepsMinutes: dto.learningStepsMinutes } : {}),
+        ...(dto.relearningStepsMinutes !== undefined ? { relearningStepsMinutes: dto.relearningStepsMinutes } : {}),
+        ...(dto.learnAheadMinutes !== undefined ? { learnAheadMinutes: dto.learnAheadMinutes } : {}),
+        ...(dto.dayRolloverHour !== undefined ? { dayRolloverHour: dto.dayRolloverHour } : {}),
+        ...(dto.timezone !== undefined ? { timezone: dto.timezone.trim() || 'Europe/Berlin' } : {}),
         updatedAt: new Date(),
       })
-      .where(and(eq(vocabularyEntries.id, id), eq(vocabularyEntries.userId, userId)))
+      .where(eq(vocabularySettings.userId, userId))
       .returning();
-
     return updated;
+  }
+
+  private async buildStudyQueueState(
+    db: NodePgDatabase<typeof schema>,
+    userId: number,
+    scope: { deckId?: number; sourceLang?: string; bookId?: number; extraNew?: number; limit?: number },
+  ) {
+    const now = new Date();
+    const settings = await this.getVocabularySettings(userId);
+    const dayStart = getStudyDayStart(now, settings.dayRolloverHour, settings.timezone);
+    const learnAheadEnd = new Date(now.getTime() + settings.learnAheadMinutes * 60_000);
+
+    const scopeConds: SQL[] = [eq(vocabularyEntries.userId, userId), eq(vocabularyEntries.isSuspended, false)];
+    if (scope.deckId !== undefined) scopeConds.push(eq(vocabularyEntries.deckId, scope.deckId));
+    if (scope.sourceLang?.trim()) scopeConds.push(eq(vocabularyEntries.sourceLang, scope.sourceLang.trim().toLowerCase()));
+    if (scope.bookId !== undefined) scopeConds.push(eq(vocabularyEntries.bookId, scope.bookId));
+
+    const [doneNewRows, doneReviewRows, doneTotalRows, learningItems, reviewItems, newItemsAll, learningCntRows, reviewCntRows, newCntRows] =
+      await Promise.all([
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(vocabularyReviewLogs)
+          .where(
+            and(eq(vocabularyReviewLogs.userId, userId), eq(vocabularyReviewLogs.prevState, 'new'), gte(vocabularyReviewLogs.reviewedAt, dayStart)),
+          ),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(vocabularyReviewLogs)
+          .where(
+            and(
+              eq(vocabularyReviewLogs.userId, userId),
+              eq(vocabularyReviewLogs.prevState, 'review'),
+              gte(vocabularyReviewLogs.reviewedAt, dayStart),
+            ),
+          ),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(vocabularyReviewLogs)
+          .where(and(eq(vocabularyReviewLogs.userId, userId), gte(vocabularyReviewLogs.reviewedAt, dayStart))),
+        db
+          .select()
+          .from(vocabularyEntries)
+          .where(and(...scopeConds, inArray(vocabularyEntries.state, ['learning', 'relearning']), lte(vocabularyEntries.nextReviewAt, learnAheadEnd)))
+          .orderBy(asc(vocabularyEntries.nextReviewAt), asc(vocabularyEntries.id))
+          .limit(scope.limit ?? 50),
+        db
+          .select()
+          .from(vocabularyEntries)
+          .where(and(...scopeConds, eq(vocabularyEntries.state, 'review'), lte(vocabularyEntries.nextReviewAt, now)))
+          .orderBy(asc(vocabularyEntries.nextReviewAt), asc(vocabularyEntries.id))
+          .limit(scope.limit ?? 50),
+        db
+          .select()
+          .from(vocabularyEntries)
+          .where(and(...scopeConds, eq(vocabularyEntries.state, 'new')))
+          .orderBy(asc(vocabularyEntries.id))
+          .limit(scope.limit ?? 50),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(vocabularyEntries)
+          .where(
+            and(...scopeConds, inArray(vocabularyEntries.state, ['learning', 'relearning']), lte(vocabularyEntries.nextReviewAt, learnAheadEnd)),
+          ),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(vocabularyEntries)
+          .where(and(...scopeConds, eq(vocabularyEntries.state, 'review'), lte(vocabularyEntries.nextReviewAt, now))),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(vocabularyEntries)
+          .where(and(...scopeConds, eq(vocabularyEntries.state, 'new'))),
+      ]);
+
+    const doneNewToday = doneNewRows[0]?.count ?? 0;
+    const doneReviewToday = doneReviewRows[0]?.count ?? 0;
+    const doneToday = doneTotalRows[0]?.count ?? 0;
+
+    const newQuota = Math.max(0, settings.newCardsPerDay + (scope.extraNew ?? 0) - doneNewToday);
+    const reviewQuota = Math.max(0, settings.maxReviewsPerDay - doneReviewToday);
+
+    const cappedReview = reviewItems.slice(0, reviewQuota);
+    const cappedNew = newItemsAll.slice(0, newQuota);
+
+    const items = [...learningItems, ...cappedReview, ...cappedNew].slice(0, scope.limit ?? 50);
+    const counts = {
+      learning: learningCntRows[0]?.count ?? 0,
+      review: Math.min(reviewCntRows[0]?.count ?? 0, reviewQuota),
+      newRemaining: Math.min(newCntRows[0]?.count ?? 0, newQuota),
+      doneToday,
+    };
+
+    const first = items[0];
+    const intervalPreviews = first ? buildIntervalPreviews(first, settings, now) : null;
+
+    return { items, counts, settings, intervalPreviews };
+  }
+
+  async getStudyQueue(userId: number, query: StudyQueueQueryDto) {
+    return this.buildStudyQueueState(this.db, userId, query);
+  }
+
+  async reviewVocabulary(userId: number, id: number, dto: ReviewVocabularyDto) {
+    const settings = await this.getVocabularySettings(userId);
+    const clientReviewId = dto.clientReviewId ?? randomUUID();
+
+    return this.db.transaction(async (tx) => {
+      const [existingLog] = await tx
+        .select()
+        .from(vocabularyReviewLogs)
+        .where(and(eq(vocabularyReviewLogs.userId, userId), eq(vocabularyReviewLogs.clientReviewId, clientReviewId)))
+        .limit(1);
+
+      if (existingLog) {
+        const [entry] = await tx
+          .select()
+          .from(vocabularyEntries)
+          .where(and(eq(vocabularyEntries.id, existingLog.entryId), eq(vocabularyEntries.userId, userId)))
+          .limit(1);
+        const queueState = await this.buildStudyQueueState(tx, userId, dto);
+        return { entry, reviewLogId: existingLog.id, idempotentReplay: true, ...queueState };
+      }
+
+      const [existing] = await tx
+        .select()
+        .from(vocabularyEntries)
+        .where(and(eq(vocabularyEntries.id, id), eq(vocabularyEntries.userId, userId)))
+        .limit(1);
+
+      if (!existing) {
+        throw new NotFoundException(`Vocabulary entry ${id} not found`);
+      }
+
+      if (dto.expectedVersion !== undefined && existing.version !== dto.expectedVersion) {
+        throw new ConflictException(`Version mismatch for vocabulary entry ${id}`);
+      }
+
+      const now = new Date();
+      const next = computeSrsSchedule(existing, dto.grade, settings, now);
+
+      const [updated] = await tx
+        .update(vocabularyEntries)
+        .set({
+          state: next.state,
+          learningStep: next.learningStep,
+          lapses: next.lapses,
+          easeFactor: next.easeFactor,
+          intervalDays: next.intervalDays,
+          repetitions: next.repetitions,
+          nextReviewAt: next.nextReviewAt,
+          lastReviewedAt: now,
+          version: existing.version + 1,
+          updatedAt: now,
+        })
+        .where(and(eq(vocabularyEntries.id, id), eq(vocabularyEntries.userId, userId)))
+        .returning();
+
+      const [log] = await tx
+        .insert(vocabularyReviewLogs)
+        .values({
+          clientReviewId,
+          userId,
+          entryId: id,
+          grade: dto.grade,
+          prevState: existing.state,
+          newState: next.state,
+          prevLearningStep: existing.learningStep,
+          newLearningStep: next.learningStep,
+          prevIntervalDays: existing.intervalDays,
+          newIntervalDays: next.intervalDays,
+          prevEaseFactor: existing.easeFactor,
+          newEaseFactor: next.easeFactor,
+          prevRepetitions: existing.repetitions,
+          newRepetitions: next.repetitions,
+          prevLapses: existing.lapses,
+          newLapses: next.lapses,
+          prevNextReviewAt: existing.nextReviewAt,
+          newNextReviewAt: next.nextReviewAt,
+          prevLastReviewedAt: existing.lastReviewedAt,
+          durationMs: dto.durationMs ?? null,
+          reviewedAt: now,
+        })
+        .returning({ id: vocabularyReviewLogs.id });
+
+      const queueState = await this.buildStudyQueueState(tx, userId, dto);
+      return { entry: updated, reviewLogId: log.id, idempotentReplay: false, ...queueState };
+    });
+  }
+
+  async undoReview(userId: number, logId: number, query: UndoReviewQueryDto) {
+    return this.db.transaction(async (tx) => {
+      const [log] = await tx
+        .select()
+        .from(vocabularyReviewLogs)
+        .where(and(eq(vocabularyReviewLogs.id, logId), eq(vocabularyReviewLogs.userId, userId)))
+        .limit(1);
+
+      if (!log) {
+        throw new NotFoundException(`Review log ${logId} not found`);
+      }
+
+      const [restored] = await tx
+        .update(vocabularyEntries)
+        .set({
+          state: log.prevState,
+          learningStep: log.prevLearningStep,
+          intervalDays: log.prevIntervalDays,
+          easeFactor: log.prevEaseFactor,
+          repetitions: log.prevRepetitions,
+          lapses: log.prevLapses,
+          nextReviewAt: log.prevNextReviewAt,
+          lastReviewedAt: log.prevLastReviewedAt,
+          version: sql`${vocabularyEntries.version} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(vocabularyEntries.id, log.entryId), eq(vocabularyEntries.userId, userId)))
+        .returning();
+
+      await tx.delete(vocabularyReviewLogs).where(eq(vocabularyReviewLogs.id, logId));
+      const queueState = await this.buildStudyQueueState(tx, userId, query);
+      return { entry: restored, ...queueState };
+    });
   }
 
   async deleteVocabulary(userId: number, id: number): Promise<{ deleted: true }> {
@@ -511,57 +761,224 @@ export class LanguageService {
   }
 }
 
-function computeSm2(
-  prevEase: number,
-  prevInterval: number,
-  prevReps: number,
+function normalizeWord(word: string): string {
+  return word.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function getStudyDayStart(now: Date, rolloverHour: number, _timezone: string): Date {
+  const d = new Date(now);
+  if (d.getHours() < rolloverHour) {
+    d.setDate(d.getDate() - 1);
+  }
+  d.setHours(rolloverHour, 0, 0, 0);
+  return d;
+}
+
+interface SrsScheduleResult {
+  state: VocabularyCardState;
+  learningStep: number;
+  lapses: number;
+  easeFactor: number;
+  intervalDays: number;
+  repetitions: number;
+  nextReviewAt: Date;
+}
+
+function computeSrsSchedule(
+  card: Pick<VocabularyEntry, 'state' | 'learningStep' | 'lapses' | 'easeFactor' | 'intervalDays' | 'repetitions'>,
   grade: SrsGrade,
-): { easeFactor: number; intervalDays: number; repetitions: number; nextReviewAt: Date } {
-  const now = Date.now();
-  const HOUR_MS = 3_600_000;
+  settings: Pick<VocabularySettings, 'learningStepsMinutes' | 'relearningStepsMinutes'>,
+  now: Date,
+): SrsScheduleResult {
+  const DAY_MS = 86_400_000;
+  const MIN_MS = 60_000;
+  const nowMs = now.getTime();
+  const learningSteps = settings.learningStepsMinutes.length ? settings.learningStepsMinutes : [1, 10];
+  const relearningSteps = settings.relearningStepsMinutes.length ? settings.relearningStepsMinutes : [10];
 
+  if (card.state === 'new' || card.state === 'learning') {
+    const step = card.state === 'new' ? 0 : card.learningStep;
+    if (grade === 'again') {
+      const mins = learningSteps[0] ?? 1;
+      return {
+        state: 'learning',
+        learningStep: 0,
+        lapses: card.lapses,
+        easeFactor: card.easeFactor,
+        intervalDays: 0,
+        repetitions: card.repetitions,
+        nextReviewAt: new Date(nowMs + mins * MIN_MS),
+      };
+    }
+    if (grade === 'hard') {
+      const cur = learningSteps[step] ?? learningSteps[0] ?? 1;
+      const nxt = learningSteps[Math.min(step + 1, learningSteps.length - 1)] ?? cur;
+      const mins = Math.max(1, Math.round((cur + nxt) / 2));
+      return {
+        state: 'learning',
+        learningStep: step,
+        lapses: card.lapses,
+        easeFactor: card.easeFactor,
+        intervalDays: 0,
+        repetitions: card.repetitions,
+        nextReviewAt: new Date(nowMs + mins * MIN_MS),
+      };
+    }
+    if (grade === 'good') {
+      const nextStep = step + 1;
+      if (nextStep < learningSteps.length) {
+        return {
+          state: 'learning',
+          learningStep: nextStep,
+          lapses: card.lapses,
+          easeFactor: card.easeFactor,
+          intervalDays: 0,
+          repetitions: card.repetitions,
+          nextReviewAt: new Date(nowMs + learningSteps[nextStep] * MIN_MS),
+        };
+      }
+      return {
+        state: 'review',
+        learningStep: 0,
+        lapses: card.lapses,
+        easeFactor: card.easeFactor,
+        intervalDays: 1,
+        repetitions: card.repetitions + 1,
+        nextReviewAt: new Date(nowMs + 1 * DAY_MS),
+      };
+    }
+    // easy -> graduate immediately to 4 days
+    return {
+      state: 'review',
+      learningStep: 0,
+      lapses: card.lapses,
+      easeFactor: Number((card.easeFactor + 0.15).toFixed(2)),
+      intervalDays: 4,
+      repetitions: card.repetitions + 1,
+      nextReviewAt: new Date(nowMs + 4 * DAY_MS),
+    };
+  }
+
+  if (card.state === 'relearning') {
+    const step = card.learningStep;
+    if (grade === 'again') {
+      const mins = relearningSteps[0] ?? 10;
+      return {
+        state: 'relearning',
+        learningStep: 0,
+        lapses: card.lapses,
+        easeFactor: card.easeFactor,
+        intervalDays: card.intervalDays,
+        repetitions: card.repetitions,
+        nextReviewAt: new Date(nowMs + mins * MIN_MS),
+      };
+    }
+    if (grade === 'hard') {
+      const mins = Math.max(1, Math.round((relearningSteps[step] ?? 10) * 1.5));
+      return {
+        state: 'relearning',
+        learningStep: step,
+        lapses: card.lapses,
+        easeFactor: card.easeFactor,
+        intervalDays: card.intervalDays,
+        repetitions: card.repetitions,
+        nextReviewAt: new Date(nowMs + mins * MIN_MS),
+      };
+    }
+    const nextStep = step + 1;
+    if (grade === 'good' && nextStep < relearningSteps.length) {
+      return {
+        state: 'relearning',
+        learningStep: nextStep,
+        lapses: card.lapses,
+        easeFactor: card.easeFactor,
+        intervalDays: card.intervalDays,
+        repetitions: card.repetitions,
+        nextReviewAt: new Date(nowMs + relearningSteps[nextStep] * MIN_MS),
+      };
+    }
+    const gradDays = Math.max(1, Math.round(card.intervalDays * (grade === 'easy' ? 0.75 : 0.5)));
+    return {
+      state: 'review',
+      learningStep: 0,
+      lapses: card.lapses,
+      easeFactor: card.easeFactor,
+      intervalDays: gradDays,
+      repetitions: card.repetitions + 1,
+      nextReviewAt: new Date(nowMs + gradDays * DAY_MS),
+    };
+  }
+
+  // state === 'review'
   if (grade === 'again') {
+    const mins = relearningSteps[0] ?? 10;
     return {
-      easeFactor: Math.max(1.3, Number((prevEase - 0.2).toFixed(2))),
-      intervalDays: 0,
-      repetitions: 0,
-      nextReviewAt: new Date(now + 2 * 60_000),
+      state: 'relearning',
+      learningStep: 0,
+      lapses: card.lapses + 1,
+      easeFactor: Math.max(1.3, Number((card.easeFactor - 0.2).toFixed(2))),
+      intervalDays: Math.max(1, Math.round(card.intervalDays * 0.5)),
+      repetitions: card.repetitions,
+      nextReviewAt: new Date(nowMs + mins * MIN_MS),
     };
   }
 
-  let easeFactor = prevEase;
-  let intervalDays: number;
-  const repetitions = prevReps + 1;
-
+  const prevInt = Math.max(1, card.intervalDays);
   if (grade === 'hard') {
-    easeFactor = Math.max(1.3, Number((prevEase - 0.15).toFixed(2)));
-    intervalDays = 0;
+    const intervalDays = Math.max(prevInt + 1, Math.round(prevInt * 1.2));
     return {
-      easeFactor,
+      state: 'review',
+      learningStep: 0,
+      lapses: card.lapses,
+      easeFactor: Math.max(1.3, Number((card.easeFactor - 0.15).toFixed(2))),
       intervalDays,
-      repetitions,
-      nextReviewAt: new Date(now + 10 * 60_000),
+      repetitions: card.repetitions + 1,
+      nextReviewAt: new Date(nowMs + intervalDays * DAY_MS),
     };
   }
-
   if (grade === 'good') {
-    intervalDays = prevReps === 0 ? 1 : prevReps === 1 ? 6 : Math.round(prevInterval * prevEase);
+    const intervalDays = Math.max(prevInt + 1, Math.round(prevInt * card.easeFactor));
     return {
-      easeFactor,
+      state: 'review',
+      learningStep: 0,
+      lapses: card.lapses,
+      easeFactor: card.easeFactor,
       intervalDays,
-      repetitions,
-      nextReviewAt: new Date(now + 12 * HOUR_MS),
+      repetitions: card.repetitions + 1,
+      nextReviewAt: new Date(nowMs + intervalDays * DAY_MS),
     };
   }
-
-  easeFactor = Number((prevEase + 0.1).toFixed(2));
-  const base = prevReps === 0 ? 3 : prevReps === 1 ? 6 : prevInterval * prevEase;
-  intervalDays = Math.max(1, Math.round(base * 1.3));
+  const intervalDays = Math.max(4, Math.round(prevInt * card.easeFactor * 1.3));
   return {
-    easeFactor,
+    state: 'review',
+    learningStep: 0,
+    lapses: card.lapses,
+    easeFactor: Number((card.easeFactor + 0.15).toFixed(2)),
     intervalDays,
-    repetitions,
-    nextReviewAt: new Date(now + 72 * HOUR_MS),
+    repetitions: card.repetitions + 1,
+    nextReviewAt: new Date(nowMs + intervalDays * DAY_MS),
+  };
+}
+
+function formatIntervalLabel(nextReviewAt: Date, now: Date): string {
+  const diffMin = Math.max(1, Math.round((nextReviewAt.getTime() - now.getTime()) / 60_000));
+  if (diffMin < 60) return `${diffMin} хв`;
+  const diffHours = Math.round(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} год`;
+  const diffDays = Math.round(diffHours / 24);
+  return `${diffDays} дн`;
+}
+
+function buildIntervalPreviews(
+  card: Pick<VocabularyEntry, 'state' | 'learningStep' | 'lapses' | 'easeFactor' | 'intervalDays' | 'repetitions'>,
+  settings: Pick<VocabularySettings, 'learningStepsMinutes' | 'relearningStepsMinutes'>,
+  now: Date,
+): Record<SrsGrade, string> {
+  return {
+    again: formatIntervalLabel(computeSrsSchedule(card, 'again', settings, now).nextReviewAt, now),
+    hard: formatIntervalLabel(computeSrsSchedule(card, 'hard', settings, now).nextReviewAt, now),
+    good: formatIntervalLabel(computeSrsSchedule(card, 'good', settings, now).nextReviewAt, now),
+    easy: formatIntervalLabel(computeSrsSchedule(card, 'easy', settings, now).nextReviewAt, now),
   };
 }
 
