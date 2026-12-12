@@ -90,6 +90,11 @@ export class LanguageController {
     return this.languageService.reviewVocabulary(user.id, id, dto);
   }
 
+  @Post('vocabulary/:id/enrich')
+  enrichVocabulary(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number) {
+    return this.languageService.enrichVocabulary(user.id, id);
+  }
+
   @Delete('vocabulary/:id')
   deleteVocabulary(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number) {
     return this.languageService.deleteVocabulary(user.id, id);

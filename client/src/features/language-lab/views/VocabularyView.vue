@@ -5,6 +5,7 @@ import {
   createVocabularyDeck,
   deleteVocabularyDeck,
   deleteVocabularyEntry,
+  enrichVocabularyEntry,
   getStudyQueue,
   importVocabularyDeck,
   listVocabularyDecks,
@@ -41,6 +42,7 @@ const intervalPreviews = ref<Record<SrsGrade, string> | null>(null)
 const extraNew = ref(0)
 const undoStack = ref<Array<{ logId: number; entryId: number }>>([])
 const undoing = ref(false)
+const enriching = ref(false)
 const cardShownAt = ref(Date.now())
 const revealed = ref(false)
 const grading = ref(false)
@@ -286,6 +288,21 @@ async function handleUndo() {
 async function handleLoadExtraNew() {
   extraNew.value += 10
   await loadDueQueue()
+}
+
+async function handleEnrichCard() {
+  const card = currentCard.value
+  if (!card || enriching.value) return
+  enriching.value = true
+  error.value = null
+  try {
+    const updated = await enrichVocabularyEntry(card.id)
+    dueQueue.value = dueQueue.value.map((c) => (c.id === updated.id ? updated : c))
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Не вдалося розібрати слово'
+  } finally {
+    enriching.value = false
+  }
 }
 
 async function handleDeleteEntry(id: number) {
@@ -551,6 +568,21 @@ onMounted(async () => {
               <p v-if="currentCard.grammarNote" class="leading-relaxed text-muted-foreground">
                 {{ currentCard.grammarNote }}
               </p>
+              <p v-if="(currentCard as VocabularyEntry & { explanation?: string | null }).explanation" class="leading-relaxed text-foreground/90">
+                <span class="font-semibold text-primary">Розбір слова: </span>
+                {{ (currentCard as VocabularyEntry & { explanation?: string | null }).explanation }}
+              </p>
+            </div>
+
+            <div v-if="!(currentCard as VocabularyEntry & { explanation?: string | null }).explanation" class="flex justify-center">
+              <button
+                type="button"
+                :disabled="enriching"
+                class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted disabled:opacity-60"
+                @click="handleEnrichCard"
+              >
+                {{ enriching ? 'Аналіз...' : 'Розібрати слово' }}
+              </button>
             </div>
 
             <div class="grid grid-cols-2 gap-2 pt-2 sm:grid-cols-4">

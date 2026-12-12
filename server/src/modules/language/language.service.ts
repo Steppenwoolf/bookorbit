@@ -46,6 +46,7 @@ export interface GatewayTranslateResponse {
   article?: string;
   plural?: string;
   grammar_note?: string;
+  explanation?: string;
   provider: 'deepl' | 'google' | 'lm_studio';
   cached: boolean;
   fallback: boolean;
@@ -745,6 +746,42 @@ export class LanguageService {
       const queueState = await this.buildStudyQueueState(tx, userId, query);
       return { entry: restored, ...queueState };
     });
+  }
+
+  async enrichVocabulary(userId: number, id: number): Promise<VocabularyEntry> {
+    const [existing] = await this.db
+      .select()
+      .from(vocabularyEntries)
+      .where(and(eq(vocabularyEntries.id, id), eq(vocabularyEntries.userId, userId)))
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException(`Vocabulary entry ${id} not found`);
+    }
+
+    const res = await this.translate({
+      text: existing.word,
+      context: existing.context ?? undefined,
+      from: existing.sourceLang,
+      to: existing.targetLang,
+      mode: 'word',
+    });
+
+    const [updated] = await this.db
+      .update(vocabularyEntries)
+      .set({
+        explanation: res.explanation?.trim() || existing.explanation,
+        grammarNote: existing.grammarNote || res.grammar_note?.trim() || null,
+        article: existing.article || res.article?.trim().toLowerCase() || null,
+        lemma: existing.lemma || res.lemma?.trim() || null,
+        plural: existing.plural || res.plural?.trim() || null,
+        enrichmentStatus: 'ready',
+        updatedAt: new Date(),
+      })
+      .where(and(eq(vocabularyEntries.id, id), eq(vocabularyEntries.userId, userId)))
+      .returning();
+
+    return updated;
   }
 
   async deleteVocabulary(userId: number, id: number): Promise<{ deleted: true }> {

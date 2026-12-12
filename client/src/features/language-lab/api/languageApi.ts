@@ -231,6 +231,16 @@ export async function undoVocabularyReview(
   return (await response.json()) as { entry: VocabularyEntry } & StudyQueueResponse
 }
 
+export async function enrichVocabularyEntry(id: number): Promise<VocabularyEntry> {
+  const response = await api(`/api/v1/language/vocabulary/${id}/enrich`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to enrich vocabulary (${response.status})`)
+  }
+  return (await response.json()) as VocabularyEntry
+}
+
 export async function deleteVocabularyEntry(id: number): Promise<void> {
   const response = await api(`/api/v1/language/vocabulary/${id}`, {
     method: 'DELETE',
