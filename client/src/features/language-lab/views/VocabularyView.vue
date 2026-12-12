@@ -413,7 +413,12 @@ onMounted(async () => {
         </div>
 
         <div class="space-y-3 py-4 text-center">
-          <div class="text-2xl font-semibold text-foreground">{{ currentCard.word }}</div>
+          <div class="flex flex-wrap items-center justify-center gap-2 text-2xl font-semibold text-foreground">
+            <span v-if="currentCard.article" class="rounded-lg bg-primary/15 px-2.5 py-0.5 text-lg font-semibold text-primary">
+              {{ currentCard.article }}
+            </span>
+            <span>{{ currentCard.word }}</span>
+          </div>
           <p v-if="currentCard.context" class="mx-auto max-w-xl rounded-lg bg-muted/60 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
             {{ currentCard.context }}
           </p>

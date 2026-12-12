@@ -344,7 +344,7 @@
           },
           "single": {
             "label": "Один колір",
-            "hint": "Тільки домінуючий колір обкладинки"
+            "hint": "Лише основний колір обкладинки"
           },
           "duotone": {
             "label": "Два кольори",
@@ -1085,10 +1085,10 @@
         "reasonNoAsinMatch": "ASIN не відповідає жодній книзі у цій бібліотеці",
         "reasonInsufficientSourceData": "Недостатньо метаданих для спроби збігатися",
         "reasonAmbiguousIsbnMatch": "Кілька книг відповідають одному ISBN",
-        "reasonAmbiguousAsinMatch": "Кілька книг співпадають з тим самим ASIN",
+        "reasonAmbiguousAsinMatch": "Кілька книг збігаються за тим самим ASIN",
         "reasonAmbiguousFileHashMatch": "Кілька книг відповідають одному хешу файлів",
         "reasonAmbiguousFilePathMatch": "Кілька книг відповідають одному шляху до файлу",
-        "reasonAmbiguousTitleAuthorMatch": "Кілька книг співпадають з тим же заголовком і автором",
+        "reasonAmbiguousTitleAuthorMatch": "Кілька книг збігаються за назвою та автором",
         "reasonUnknown": "Не вдалося визначити причину",
         "strategyIsbn": "За даними ISBN",
         "strategyAsin": "За участі ASIN",
@@ -2658,8 +2658,8 @@
         },
         "blocked": {
           "google": "Для активації модуля Google Books потрібен ключ API",
-          "hardcover": "Твердий потребує ключ API, перш ніж він зможе бути включений",
-          "hardcoverTest": "Токен Hardcover повинен пройти тест, перш ніж він може бути включений",
+          "hardcover": "Hardcover потребує ключ API перед увімкненням",
+          "hardcoverTest": "Токен Hardcover має пройти перевірку перед увімкненням",
           "comicvine": "Для включення ComicVine необхідний ключ API",
           "aladin": "Aladin потребує TTB ключ перед увімкненням"
         }
@@ -2851,7 +2851,7 @@
           "audiobook": "Аудіобук"
         },
         "groupSummary": {
-          "base": "{fields} поля · {enabled} включено",
+          "base": "{fields} полів · {enabled} увімкнено",
           "withOverrides": "{base} · {overrides} перевизначення",
           "enabledOf": "{enabled} з {fields} увімкнено"
         },
@@ -3499,7 +3499,7 @@
         "noFontsYet": "Шрифти ще не завантажені",
         "noFontsHint": "Перетягніть файл шрифту вище, щоб почати.",
         "fileCount": "{count, plural, =0 {Немає файлів} one {# файл} few {# файл} many {# файл} other {# файл}}",
-        "pangram": "Щурячий бугай із їжаком-харцизом в'ючись у собаку",
+        "pangram": "Жебракують філософи при ґанку церкви в Гадячі, ще й шатро їхнє п'яне знаємо.",
         "renameFamily": "Перейменувати сімейство",
         "deleteFamily": "Видалити сімейство",
         "editVariant": "Редагувати вагу/стиль",
@@ -4207,7 +4207,7 @@
         "latestPluginSuffix": "- останній плагін v{version}",
         "matchedBooks": "Відповідні книги",
         "readingEvents": "Читання подій",
-        "highlights": "В центрі уваги",
+        "highlights": "Виділення",
         "syncedTotals": "Синхронізовані підсумки",
         "trashedHighlights": "Видалені підсвічування",
         "pendingDeletes": "{count, plural, =0 {no deleted highlights awaiting KOReader plugin acknowledgement.} one {# deleted highlight awaiting KOReader plugin acknowledgement.} few {# deleted highlights awaiting KOReader plugin acknowledgement.} many {# deleted highlights awaiting KOReader plugin acknowledgement.} other {# deleted highlights awaiting KOReader plugin acknowledgement.}}",
@@ -4253,7 +4253,7 @@
         "pluginDownloaded": "Плагін завантажено. Скопіюйте bookorbit.koplugin з zip в файл koreader/plugins/ на вашому пристрої.",
         "pluginDownloadFailed": "Помилка завантаження плагіна",
         "hashLinks": {
-          "unmatchedTitle": "Не співпадає з книгами KOReader",
+          "unmatchedTitle": "Незіставлені книги KOReader",
           "unmatchedBooks": "Невідповідні книги",
           "manualTitle": "Посилання KOReader вручну",
           "refresh": "Оновити",
@@ -4814,7 +4814,7 @@
             "autoUpdateFailed": "Не можна змінити автоматичне оновлення для цього плагіна.",
             "installedVersion": "Встановлена версія",
             "updateChannel": "Підписано канал оновлення",
-            "signatureVerified": "Завантажене джерело співпадає з підписом видавця Ed25519.",
+            "signatureVerified": "Завантажене джерело збігається з підписом видавця Ed25519.",
             "updateStates": {
               "unsupported": "Ручне оновлення",
               "unchecked": "Ще не перевірено",
@@ -5197,7 +5197,7 @@
       "locked": "Заблоковано"
     },
     "showcase": {
-      "label": "В центрі уваги",
+      "label": "Виділення",
       "latest": "Останнє розблокування",
       "newToday": "{count, plural, one {# нових сьогодні} other {# нових сьогодні} few {# нових сьогодні} many {# нових сьогодні}}",
       "secretRevealed": "Виявлена таємниця",
@@ -5592,11 +5592,11 @@
       "addRestrictions": "+ Додати Обмеження вмісту",
       "contentRestrictions": "Обмеження вмісту",
       "remove": "Видалити",
-      "includeTags": "Включити мітки",
+      "includeTags": "Додати теги",
       "includeTagsHint": "(показувати тільки книги з цими мітками)",
       "excludeTags": "Вилучити мітки",
       "excludeTagsHint": "(приховує книги за допомогою цих тегів)",
-      "includeGenres": "Включити жанри",
+      "includeGenres": "Додати жанри",
       "includeGenresHint": "(показати тільки книги з цих жанрів)",
       "excludeGenres": "Виключити жанри",
       "excludeGenresHint": "(приховує книги з цими жанрами)",
@@ -5933,7 +5933,7 @@
       "bulkTrash": "Кошик",
       "bulkRestore": "Відновити",
       "tabs": {
-        "highlights": "В центрі уваги",
+        "highlights": "Виділення",
         "trash": "Кошик"
       },
       "empty": {
@@ -6457,7 +6457,7 @@
       "EmailProviderCreate": "Створити провайдера email",
       "EmailProviderUpdate": "Оновити постачальника послуг електронної пошти",
       "EmailProviderDelete": "Видалити поштового провайдера",
-      "EmailProviderSetDefault": "Встановити провайдера по замовчуванню",
+      "EmailProviderSetDefault": "Встановити поштового провайдера за замовчуванням",
       "EmailProviderSetSystem": "Задати службу системної пошти",
       "EmailProviderClearSystem": "Очистити системну електронну пошту",
       "EmailTemplateCreate": "Створити шаблон електронної пошти",
@@ -7095,17 +7095,17 @@
       "primary": "Основний формат"
     },
     "actions": {
-      "read": "Прочитано",
+      "read": "Читати",
       "listen": "Слухати",
-      "startReading": "Почни читати",
+      "startReading": "Почати читання",
       "continueReading": "Продовжити читання",
       "startListening": "Почати прослуховування",
       "continueListening": "Продовжити прослуховування",
-      "peek": "Пік",
+      "peek": "Переглянути",
       "quickView": "Швидкий перегляд",
       "details": "Подробиці",
-      "bookDetails": "Деталі запиту на книгу",
-      "download": "Звантажити",
+      "bookDetails": "Деталі книги",
+      "download": "Завантажити",
       "metadata": "Метадані",
       "editMetadata": "Редагувати метадані",
       "refreshMetadata": "Оновити метадані",
@@ -7115,7 +7115,7 @@
       "sendViaEmail": "Надіслати через ел. пошту",
       "rate": "Оцінити {star}",
       "openAs": "Відкрити як {format}",
-      "openReadAlong": "Відкрити читання разом з EPUB"
+      "openReadAlong": "Відкрити EPUB з озвученням"
     },
     "refreshMetadata": {
       "success": "Метадані оновлено",
@@ -7558,15 +7558,15 @@
       "allMatchingRows": "Всі відповідні рядки",
       "rowsInResult": "{count} рядків в результаті",
       "format": "Форматувати",
-      "csvDescription": "Всього включено UTF-8 BOM",
+      "csvDescription": "Зручно для таблиць, із UTF-8 BOM",
       "jsonDescription": "Структуровий експорт з контекстом метаданих",
       "columns": "Стовпці",
       "canonicalSchema": "Конструкція стайних канонічних схем",
       "visibleColumns": "Видимі стовпці",
       "options": "Опції",
-      "includePersonalData": "Включити особисті дані читання",
+      "includePersonalData": "Додати особисті дані читання",
       "includeFilePaths": "Додати шляхи до файлу (додатково)",
-      "includeContextMeta": "Включити контекстні метадані",
+      "includeContextMeta": "Додати контекстні метадані",
       "preflight": "Попереднє світло",
       "scopeLabel": "Область: {summary}",
       "calculatingSize": "Розрахунок розміру експорту...",
@@ -7692,8 +7692,8 @@
         "editMetadata": "Редагувати метадані",
         "files": "Файли",
         "chapters": "Розділи",
-        "readingLog": "Читаючий журнал",
-        "highlights": "В центрі уваги"
+        "readingLog": "Журнал читання",
+        "highlights": "Виділення"
       },
       "discover": {
         "editions": "Видання",
@@ -8254,7 +8254,7 @@
             "stillSearching": "Все ще шукаєте",
             "linked": "З’єднані",
             "linkedHint": "Цей запис вже пов'язаний з книгою",
-            "isbn": "ISBN співпадає",
+            "isbn": "Збіг ISBN",
             "fills": "+{count} порожній",
             "fillsHint": "{count, plural, one {Заповнює # порожнє поле} other {Заповнює # порожні поля} few {Заповнює # порожні поля} many {Заповнює # порожні поля}}",
             "differ": "{count} відрізняється",
@@ -8776,7 +8776,7 @@
         "fieldsWritten": "{count, plural, =0 {Немає полів} one {одне поле} few {# поля} many {# поля} other {# поля}}",
         "track": "Доріжка {number}",
         "primary": "Первинний",
-        "read": "Прочитано",
+        "read": "Читати",
         "play": "Відтворити",
         "peek": "Пік",
         "download": "Звантажити",
@@ -9368,7 +9368,7 @@
         },
         "emptyStage": {
           "title": "Ще немає виділень в {title}",
-          "body": "Найцікавіші моменти надходять з трьох місць, і ця сторінка зібрала їх усі на одному корінці.",
+          "body": "Виділення надходять із трьох джерел, і ця сторінка збирає їх усі в одному місці.",
           "openReader": "Відкрити читач",
           "web": {
             "title": "Прочитайте його тут",
@@ -10969,7 +10969,7 @@
       "authorPlaceholder": "Ім'я автора",
       "mediaKindLabel": "Форматувати",
       "libraryLabel": "Додати до бібліотеки",
-      "libraryAny": "Нехай вирішує затверджуючий користувач",
+      "libraryAny": "На розсуд рецензента",
       "libraryDefault": "За замовчуванням ({library})",
       "libraryChoose": "Виберіть бібліотеку",
       "libraryRequired": "Ваші запити затверджуються, як тільки ви їх зробите, так що вибери бібліотеку, в яку повинна приземлитись книжка.",
@@ -11516,7 +11516,7 @@
           "channels": "Аудіо: {actual}; цей рівень вимагає {expected}.",
           "languageUnknown": "{source} не наважився на мову; цей рівень потребує {expected}.",
           "language": "Мова {actual}; для цього рівня потрібен {expected}.",
-          "source": "Це джерело не включено до клітки.",
+          "source": "Це джерело не входить до цього рівня.",
           "seeders": "Цей реліз має {actual} роздавачів; цей рівень вимагає щонайменше {expected}.",
           "sizeUnknown": "{source} не становив розмір; цей рівень дозволено до {expected}.",
           "size": "Розмір {actual}; цей рівень допускається до {expected}.",
@@ -11562,7 +11562,7 @@
       "reasons": {
         "isbnMatch": "Збіги ISBN",
         "titleMatch": "Назва містить",
-        "authorMatch": "Заголовок і автор співпадають",
+        "authorMatch": "Назва та автор збігаються",
         "preferredFormat": "Переважний формат {detail}",
         "knownFormat": "Форматувати {detail}",
         "unknownFormat": "Формат не збережений",
@@ -13171,7 +13171,7 @@
         "readAlongOriginalHint": "Триває розповідь. Часто десять 100 МБ або більше, над обмеженням більшості поштових серверів.",
         "notForKindle": "Не для Kindle",
         "template": "Шаблон",
-        "templateDefault": "Ваша по замовчуванню ({name})",
+        "templateDefault": "Ваш типовий ({name})",
         "templateKindleHint": "Ігнорується для Kindle, який ніколи не показує повідомлення.",
         "approveTitle": "Затвердити відправника в Amazon",
         "approveBody": "Kindle видаляє електронну пошту з адрес, які йому не відомі, без відмов. У {path} додайте {address}",
@@ -13391,7 +13391,7 @@
         "enterToken": "Введіть ваш Hardcover API токен спочатку",
         "saved": "Збережено налаштування обкладинки",
         "saveFailed": "Не вдалося зберегти налаштування",
-        "disconnected": "Важко сховати відключено"
+        "disconnected": "Hardcover відключено"
       }
     },
     "sync": {
@@ -13445,7 +13445,7 @@
         "ready": "Готовий",
         "review": "Рецензія",
         "conflicts": "Конфлікти",
-        "unmatched": "Не співпадає",
+        "unmatched": "Без збігу",
         "skipped": "Пропущені"
       },
       "result": {
@@ -13483,14 +13483,14 @@
         "ready": "Готовий",
         "review": "Рецензія",
         "conflicts": "Конфлікти",
-        "unmatched": "Не співпадає",
+        "unmatched": "Без збігу",
         "skipped": "Пропущені"
       },
       "summary": {
         "ready": "Готовий",
         "review": "Рецензія",
         "conflicts": "Конфлікти",
-        "unmatched": "Не співпадає",
+        "unmatched": "Без збігу",
         "skipped": "Пропущені"
       },
       "matchOptions": {
@@ -13505,7 +13505,7 @@
         "ready": "Готовий",
         "review": "Рецензія",
         "conflict": "Конфлікт",
-        "unmatched": "Не співпадає",
+        "unmatched": "Без збігу",
         "skipped": "Пропущені"
       },
       "column": {
@@ -14737,10 +14737,10 @@
       "noAsinMatch": "ASIN не відповідає жодній книзі у цій бібліотеці",
       "insufficientSourceData": "Недостатньо метаданих для спроби збігатися",
       "ambiguousIsbnMatch": "Кілька книг відповідають одному ISBN",
-      "ambiguousAsinMatch": "Кілька книг співпадають з тим самим ASIN",
+      "ambiguousAsinMatch": "Кілька книг збігаються за тим самим ASIN",
       "ambiguousFileHashMatch": "Кілька книг відповідають одному хешу файлів",
       "ambiguousFilePathMatch": "Кілька книг відповідають одному шляху до файлу",
-      "ambiguousTitleAuthorMatch": "Кілька книг співпадають з тим же заголовком і автором",
+      "ambiguousTitleAuthorMatch": "Кілька книг збігаються за назвою та автором",
       "unknown": "Не вдалося визначити причину"
     },
     "matchStrategy": {
@@ -15183,12 +15183,12 @@
     },
     "sidebar": {
       "tabs": {
-        "chapters": "Глави",
+        "chapters": "Розділи",
         "bookmarks": "Закладки",
-        "highlights": "В центрі уваги",
+        "highlights": "Виділення",
         "toc": "Зміст",
-        "tocShort": "ТОК",
-        "marksShort": "Marks",
+        "tocShort": "Зміст",
+        "marksShort": "Позначки",
         "notesShort": "Нотатки"
       },
       "pin": "Закріпити бічну панель",
@@ -16137,7 +16137,7 @@
         "unchanged": "Уже правильний",
         "noPattern": "Немає намірів",
         "error": "Ерроред",
-        "includeAll": "Включити кожну перейменування {kind}",
+        "includeAll": "Увімкнути всі перейменування ({kind})",
         "expand": "Розгорнути {kind}",
         "collapse": "Згорнути {kind}",
         "heldBack": "Їх не можна перейменувати"
@@ -16247,7 +16247,7 @@
         "queued": "Сканування поставлено в чергу",
         "running": "Сканування книг"
       },
-      "filter": "Тип співпадання",
+      "filter": "Фільтр за типом збігу",
       "allReasons": "Всі типи збігів",
       "reasons": {
         "file_hash": "Набір ідентичних файлів",
