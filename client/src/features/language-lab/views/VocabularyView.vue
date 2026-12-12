@@ -94,10 +94,10 @@ async function loadDueQueue() {
   revealed.value = false
   try {
     const res = await listVocabularyEntries({
-      dueOnly: true,
+      dueOnly: false,
       deckId: selectedDeckId.value === 'all' ? undefined : selectedDeckId.value,
       sourceLang: selectedLang.value === 'all' ? undefined : selectedLang.value,
-      limit: 100,
+      limit: 200,
     })
     dueQueue.value = res.items
     dueCount.value = res.dueCount
@@ -194,11 +194,18 @@ async function handleGrade(grade: SrsGrade) {
   grading.value = true
   try {
     await reviewVocabularyEntry(card.id, grade)
-    dueQueue.value = dueQueue.value.slice(1)
-    dueCount.value = Math.max(0, dueCount.value - (grade === 'again' ? 0 : 1))
+    const rest = dueQueue.value.slice(1)
     if (grade === 'again') {
-      dueQueue.value.push(card)
+      const idx = Math.min(3, rest.length)
+      rest.splice(idx, 0, card)
+    } else if (grade === 'hard') {
+      const idx = Math.min(10, rest.length)
+      rest.splice(idx, 0, card)
+    } else {
+      rest.push(card)
     }
+    dueQueue.value = rest
+    dueCount.value = Math.max(0, dueCount.value - (grade === 'again' || grade === 'hard' ? 0 : 1))
     revealed.value = false
     void loadDecks()
   } catch (err) {

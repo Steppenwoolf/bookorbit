@@ -518,14 +518,14 @@ function computeSm2(
   grade: SrsGrade,
 ): { easeFactor: number; intervalDays: number; repetitions: number; nextReviewAt: Date } {
   const now = Date.now();
-  const DAY_MS = 86_400_000;
+  const HOUR_MS = 3_600_000;
 
   if (grade === 'again') {
     return {
       easeFactor: Math.max(1.3, Number((prevEase - 0.2).toFixed(2))),
       intervalDays: 0,
       repetitions: 0,
-      nextReviewAt: new Date(now + 10 * 60_000),
+      nextReviewAt: new Date(now + 2 * 60_000),
     };
   }
 
@@ -535,20 +535,33 @@ function computeSm2(
 
   if (grade === 'hard') {
     easeFactor = Math.max(1.3, Number((prevEase - 0.15).toFixed(2)));
-    intervalDays = prevReps === 0 ? 1 : Math.max(1, Math.round(prevInterval * 1.2));
-  } else if (grade === 'good') {
-    intervalDays = prevReps === 0 ? 1 : prevReps === 1 ? 6 : Math.round(prevInterval * prevEase);
-  } else {
-    easeFactor = Number((prevEase + 0.1).toFixed(2));
-    const base = prevReps === 0 ? 3 : prevReps === 1 ? 6 : prevInterval * prevEase;
-    intervalDays = Math.max(1, Math.round(base * 1.3));
+    intervalDays = 0;
+    return {
+      easeFactor,
+      intervalDays,
+      repetitions,
+      nextReviewAt: new Date(now + 10 * 60_000),
+    };
   }
 
+  if (grade === 'good') {
+    intervalDays = prevReps === 0 ? 1 : prevReps === 1 ? 6 : Math.round(prevInterval * prevEase);
+    return {
+      easeFactor,
+      intervalDays,
+      repetitions,
+      nextReviewAt: new Date(now + 12 * HOUR_MS),
+    };
+  }
+
+  easeFactor = Number((prevEase + 0.1).toFixed(2));
+  const base = prevReps === 0 ? 3 : prevReps === 1 ? 6 : prevInterval * prevEase;
+  intervalDays = Math.max(1, Math.round(base * 1.3));
   return {
     easeFactor,
     intervalDays,
     repetitions,
-    nextReviewAt: new Date(now + intervalDays * DAY_MS),
+    nextReviewAt: new Date(now + 72 * HOUR_MS),
   };
 }
 
