@@ -1289,6 +1289,20 @@
       "when": 1796764800000,
       "tag": "0183_add_vocabulary_decks",
       "breakpoints": true
+    },
+    {
+      "idx": 184,
+      "version": "7",
+      "when": 1796716345768,
+      "tag": "0181_add_cawpile_ratings",
+      "breakpoints": true
+    },
+    {
+      "idx": 185,
+      "version": "7",
+      "when": 1796946550445,
+      "tag": "0182_add_pdf_page_bookmarks",
+      "breakpoints": true
     }
   ]
 }

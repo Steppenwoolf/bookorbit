@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
   ChevronLeft,
   ChevronRight,
   Hand,
@@ -34,6 +36,7 @@ const props = defineProps<{
   fullscreen: boolean
   fullscreenSupported: boolean
   headerPinned: boolean
+  bookmarked: boolean
   peekMode?: boolean
   clipMode?: boolean
 }>()
@@ -54,6 +57,7 @@ const emit = defineEmits<{
   toggleFullscreen: []
   toggleHeaderPin: []
   toggleClip: []
+  toggleBookmark: []
   'update:settingsOpen': [open: boolean]
   startReading: []
 }>()
@@ -108,6 +112,10 @@ function handleToggleFullscreen() {
 
 function handleToggleHeaderPin() {
   emit('toggleHeaderPin')
+}
+
+function handleToggleBookmark() {
+  emit('toggleBookmark')
 }
 
 function handleSettingsOpenChange(open: boolean) {
@@ -209,6 +217,22 @@ function handleStartReading() {
           {{ t('reader.peek.startReading') }}
         </button>
       </div>
+
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <button
+            class="viewer-btn"
+            :class="props.bookmarked ? '!text-primary' : ''"
+            :aria-label="t('reader.header.toggleBookmark')"
+            :aria-pressed="props.bookmarked"
+            @click="handleToggleBookmark"
+          >
+            <BookmarkCheck v-if="props.bookmarked" :size="18" />
+            <Bookmark v-else :size="18" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{{ t('reader.header.toggleBookmark') }}</TooltipContent>
+      </Tooltip>
 
       <div class="viewer-sep hidden md:block" />
 
