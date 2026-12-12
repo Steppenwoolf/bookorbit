@@ -764,7 +764,7 @@ export class LanguageService {
       context: existing.context ?? undefined,
       from: existing.sourceLang,
       to: existing.targetLang,
-      mode: 'word',
+      mode: 'auto',
     });
 
     const [updated] = await this.db
