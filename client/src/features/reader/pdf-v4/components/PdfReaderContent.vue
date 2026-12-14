@@ -78,6 +78,22 @@ const clipSeparateProject = ref(false)
 const clipAutoStart = ref(true)
 const clipSending = ref(false)
 const studioNotice = ref<{ text: string; projectId?: number } | null>(null)
+const studioProfiles = ref<Array<{ id: string; label: string }>>([])
+const clipModelProfile = ref('')
+
+async function loadStudioProfiles() {
+  try {
+    const res = await fetch('/api/v1/language/studio-profiles')
+    if (!res.ok) return
+    const data = (await res.json()) as { default_profile?: string; items?: Array<{ id: string; label: string }> }
+    studioProfiles.value = data.items || []
+    if (!clipModelProfile.value && data.default_profile) {
+      clipModelProfile.value = data.default_profile
+    }
+  } catch {
+    // ignore
+  }
+}
 
 const totalClipChars = computed(() => clipArticles.value.reduce((sum, art) => sum + art.regions.reduce((s, r) => s + (r.estChars || 0), 0), 0))
 
@@ -130,7 +146,10 @@ function handleClipKeydown(e: KeyboardEvent) {
     activeArticleIdx.value = null
   }
 }
-onMounted(() => window.addEventListener('keydown', handleClipKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', handleClipKeydown)
+  void loadStudioProfiles()
+})
 onUnmounted(() => window.removeEventListener('keydown', handleClipKeydown))
 
 async function sendToStudioApi(payload: Record<string, unknown>) {
@@ -163,6 +182,7 @@ async function handleSendClippedArticles() {
       articles: clipArticles.value,
       separateProject: clipSeparateProject.value,
       autoStart: clipAutoStart.value,
+      ...(clipModelProfile.value ? { modelProfile: clipModelProfile.value } : {}),
     })
     clipArticles.value = []
     clipMode.value = false
@@ -836,7 +856,15 @@ onUnmounted(() => {
           <button class="text-muted-foreground hover:text-destructive" @click="removeClipArticle(idx)">✕</button>
         </div>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <select
+          v-if="studioProfiles.length > 0"
+          v-model="clipModelProfile"
+          title="Модель Translation Studio"
+          class="max-w-[180px] truncate rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+        >
+          <option v-for="p in studioProfiles" :key="p.id" :value="p.id">{{ p.label }}</option>
+        </select>
         <span v-if="totalClipChars > 0" class="text-[11px] text-muted-foreground" title="Орієнтовний обсяг тексту">
           ~{{ (totalClipChars / 1000).toFixed(1) }}k симв. (~{{ Math.max(1, Math.round(totalClipChars / 3.8 / 1000)) }}k ток.)
         </span>

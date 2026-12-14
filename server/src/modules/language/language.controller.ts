@@ -100,6 +100,11 @@ export class LanguageController {
     return this.languageService.deleteVocabulary(user.id, id);
   }
 
+  @Get('studio-profiles')
+  getStudioProfiles() {
+    return this.languageService.getStudioProfiles();
+  }
+
   @Post('books/:fileId/send-to-studio')
   sendToStudio(@Param('fileId', ParseIntPipe) fileId: number, @Body() body: Record<string, unknown>) {
     return this.languageService.sendToStudio(fileId, body);

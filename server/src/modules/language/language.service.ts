@@ -79,6 +79,18 @@ export class LanguageService {
     return token ? { 'X-Internal-Token': token } : {};
   }
 
+  async getStudioProfiles() {
+    try {
+      const res = await fetch(`${this.studioUrl}/api/profiles`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (res.ok) return res.json();
+    } catch {
+      // Fallback if Studio is unreachable
+    }
+    return { default_profile: 'local_hybrid', items: [] };
+  }
+
   async sendToStudio(fileId: number, body: Record<string, unknown>) {
     const [row] = await this.db
       .select({
@@ -104,6 +116,7 @@ export class LanguageService {
       genre: typeof body.genre === 'string' ? body.genre : 'journalism',
       separate_project: Boolean(body.separateProject),
       auto_start: Boolean(body.autoStart),
+      ...(typeof body.modelProfile === 'string' && body.modelProfile.trim() ? { model_profile: body.modelProfile.trim() } : {}),
     };
 
     if (typeof body.text === 'string' && body.text.trim().length > 0) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { usePage } from '@embedpdf/vue/runtime'
 
 export interface ClipRegionView {
@@ -26,6 +26,18 @@ try {
 const layerRef = ref<HTMLElement | null>(null)
 const dragStart = ref<{ x: number; y: number } | null>(null)
 const dragCurrent = ref<{ x: number; y: number } | null>(null)
+const hoverPt = ref<{ x: number; y: number } | null>(null)
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && dragStart.value) {
+    e.stopPropagation()
+    dragStart.value = null
+    dragCurrent.value = null
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown, true))
+onUnmounted(() => window.removeEventListener('keydown', onKeyDown, true))
 
 const pageRegions = computed(() => props.regions.filter((r) => r.page === page.value.pageIndex))
 
@@ -60,10 +72,15 @@ function onPointerDown(e: PointerEvent) {
 }
 
 function onPointerMove(e: PointerEvent) {
+  const pt = toNormalized(e)
+  if (pt) hoverPt.value = pt
   if (!dragStart.value) return
   e.stopPropagation()
-  const pt = toNormalized(e)
   if (pt) dragCurrent.value = pt
+}
+
+function onPointerLeave() {
+  if (!dragStart.value) hoverPt.value = null
 }
 
 function onPointerUp(e: PointerEvent) {
@@ -94,9 +111,14 @@ function onPointerUp(e: PointerEvent) {
     "
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
+    @pointerleave="onPointerLeave"
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
   >
+    <template v-if="enabled && hoverPt">
+      <div class="pointer-events-none absolute inset-y-0 border-l border-dashed border-indigo-400/40" :style="{ left: `${hoverPt.x * 100}%` }" />
+      <div class="pointer-events-none absolute inset-x-0 border-t border-dashed border-indigo-400/40" :style="{ top: `${hoverPt.y * 100}%` }" />
+    </template>
     <div
       v-for="(reg, idx) in pageRegions"
       :key="idx"
