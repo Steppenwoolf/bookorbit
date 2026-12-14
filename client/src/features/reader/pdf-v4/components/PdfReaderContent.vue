@@ -72,24 +72,49 @@ function handleTranslateSelection() {
 }
 
 const clipMode = ref(false)
-const clipArticles = ref<Array<{ title?: string; regions: Array<{ page: number; rect: [number, number, number, number] }> }>>([])
+const clipArticles = ref<Array<{ title?: string; regions: Array<{ page: number; rect: [number, number, number, number]; estChars?: number }> }>>([])
 const activeArticleIdx = ref<number | null>(null)
 const clipSeparateProject = ref(false)
 const clipAutoStart = ref(true)
 const clipSending = ref(false)
 const studioNotice = ref<{ text: string; projectId?: number } | null>(null)
 
+const totalClipChars = computed(() => clipArticles.value.reduce((sum, art) => sum + art.regions.reduce((s, r) => s + (r.estChars || 0), 0), 0))
+
+function estimateRegionChars(page: number, rect: [number, number, number, number]): number {
+  const pageEl = document.querySelector(`[data-page-number="${page}"]`) as HTMLElement | null
+  if (!pageEl) return 0
+  const pageBox = pageEl.getBoundingClientRect()
+  if (!pageBox.width || !pageBox.height) return 0
+  const [rx0, ry0, rx1, ry1] = rect
+  let chars = 0
+  for (const span of pageEl.querySelectorAll('.textLayer span')) {
+    const b = span.getBoundingClientRect()
+    if (!b.width || !b.height) continue
+    const sx0 = (b.left - pageBox.left) / pageBox.width
+    const sy0 = (b.top - pageBox.top) / pageBox.height
+    const sx1 = (b.right - pageBox.left) / pageBox.width
+    const sy1 = (b.bottom - pageBox.top) / pageBox.height
+    if (sx1 >= rx0 && sx0 <= rx1 && sy1 >= ry0 && sy0 <= ry1) {
+      chars += (span.textContent || '').trim().length + 1
+    }
+  }
+  return chars
+}
+
 const flatClipRegions = computed<ClipRegionView[]>(() =>
   clipArticles.value.flatMap((art, articleIdx) => art.regions.map((r) => ({ articleIdx, page: r.page, rect: r.rect }))),
 )
 
 function handleAddClipRegion(payload: { page: number; rect: [number, number, number, number] }) {
+  const estChars = estimateRegionChars(payload.page, payload.rect)
+  const region = { ...payload, estChars }
   const target = activeArticleIdx.value !== null ? clipArticles.value[activeArticleIdx.value] : undefined
   if (target) {
-    target.regions.push(payload)
+    target.regions.push(region)
     activeArticleIdx.value = null
   } else {
-    clipArticles.value.push({ regions: [payload] })
+    clipArticles.value.push({ regions: [region] })
   }
 }
 
@@ -812,6 +837,9 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="flex items-center gap-2">
+        <span v-if="totalClipChars > 0" class="text-[11px] text-muted-foreground" title="Орієнтовний обсяг тексту">
+          ~{{ (totalClipChars / 1000).toFixed(1) }}k симв. (~{{ Math.max(1, Math.round(totalClipChars / 3.8 / 1000)) }}k ток.)
+        </span>
         <label class="flex items-center gap-1 text-[11px] text-muted-foreground">
           <input v-model="clipSeparateProject" type="checkbox" /> Окремий проєкт
         </label>
