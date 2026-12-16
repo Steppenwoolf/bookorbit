@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePage } from '@embedpdf/vue/runtime'
 
 export interface ClipRegionView {
@@ -36,8 +36,25 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => window.addEventListener('keydown', onKeyDown, true))
-onUnmounted(() => window.removeEventListener('keydown', onKeyDown, true))
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown, true)
+  window.addEventListener('pointermove', onWindowPointerMove, true)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeyDown, true)
+  window.removeEventListener('pointermove', onWindowPointerMove, true)
+})
+
+watch(
+  () => props.enabled,
+  (enabled) => {
+    if (!enabled) {
+      hoverPt.value = null
+      dragStart.value = null
+      dragCurrent.value = null
+    }
+  },
+)
 
 const pageRegions = computed(() => props.regions.filter((r) => r.page === page.value.pageIndex))
 
@@ -71,7 +88,26 @@ function onPointerDown(e: PointerEvent) {
   ;(e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId)
 }
 
+function onWindowPointerMove(e: PointerEvent) {
+  if (!props.enabled) return
+  const el = layerRef.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  if (r.width <= 0 || r.height <= 0) return
+  const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+  if (inside || dragStart.value) {
+    const pt = toNormalized(e)
+    if (pt) {
+      hoverPt.value = pt
+      if (dragStart.value) dragCurrent.value = pt
+    }
+  } else if (hoverPt.value) {
+    hoverPt.value = null
+  }
+}
+
 function onPointerMove(e: PointerEvent) {
+  if (!props.enabled) return
   const pt = toNormalized(e)
   if (pt) hoverPt.value = pt
   if (!dragStart.value) return
@@ -100,7 +136,7 @@ function onPointerUp(e: PointerEvent) {
   <div
     v-if="enabled || pageRegions.length > 0"
     ref="layerRef"
-    class="absolute inset-0 z-40 size-full select-none"
+    class="absolute inset-0 z-50 size-full select-none"
     :class="enabled ? 'touch-none pointer-events-auto' : 'pointer-events-none'"
     :style="
       enabled
@@ -115,10 +151,48 @@ function onPointerUp(e: PointerEvent) {
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
   >
-    <template v-if="enabled && hoverPt">
-      <div class="pointer-events-none absolute inset-y-0 border-l border-dashed border-indigo-400/40" :style="{ left: `${hoverPt.x * 100}%` }" />
-      <div class="pointer-events-none absolute inset-x-0 border-t border-dashed border-indigo-400/40" :style="{ top: `${hoverPt.y * 100}%` }" />
-    </template>
+    <svg
+      v-if="enabled && hoverPt"
+      aria-hidden="true"
+      style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2"
+    >
+      <line
+        :x1="`${hoverPt.x * 100}%`"
+        y1="0%"
+        :x2="`${hoverPt.x * 100}%`"
+        y2="100%"
+        stroke="rgba(255,255,255,0.75)"
+        stroke-width="2.5"
+        stroke-dasharray="6 4"
+      />
+      <line
+        :x1="`${hoverPt.x * 100}%`"
+        y1="0%"
+        :x2="`${hoverPt.x * 100}%`"
+        y2="100%"
+        stroke="rgba(79,70,229,0.9)"
+        stroke-width="1.25"
+        stroke-dasharray="6 4"
+      />
+      <line
+        x1="0%"
+        :y1="`${hoverPt.y * 100}%`"
+        x2="100%"
+        :y2="`${hoverPt.y * 100}%`"
+        stroke="rgba(255,255,255,0.75)"
+        stroke-width="2.5"
+        stroke-dasharray="6 4"
+      />
+      <line
+        x1="0%"
+        :y1="`${hoverPt.y * 100}%`"
+        x2="100%"
+        :y2="`${hoverPt.y * 100}%`"
+        stroke="rgba(79,70,229,0.9)"
+        stroke-width="1.25"
+        stroke-dasharray="6 4"
+      />
+    </svg>
     <div
       v-for="(reg, idx) in pageRegions"
       :key="idx"
